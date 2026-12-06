@@ -14,8 +14,13 @@ jobs:
     runs-on: windows-latest
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v5
+      # actions/checkout does not support this SHA-256 repository, so clone it
+      # with the runner's Git, which negotiates the object format itself.
+      - name: Checkout (SHA-256 aware)
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch $env:GITHUB_REF_NAME "https://github.com/$env:GITHUB_REPOSITORY.git" .
+          git log -1 --oneline
 
       - name: Set up Python 3.11
         uses: actions/setup-python@v5
