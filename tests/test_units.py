@@ -1,0 +1,272 @@
+"""Unit tests for helpers that do not need a live HTTP server."""
+
+from __future__ import annotations
+
+import hashlib
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+from fastdl import DownloadConfig, parse_size
+from fastdl._backend import Thread as BackendThread
+from fastdl._backend import run_parallel
+from fastdl.errors import ConfigError
+from fastdl.net import (
+    build_headers,
+    filename_from_headers,
+    filename_from_url,
+    parse_content_range,
+    parse_unsatisfied_range,
+    request_headers,
+    resolve_dest,
+    sanitize_filename,
+)
+from fastdl.progress import (
+    ConsoleProgress,
+    ProgressInfo,
+    ThreadProgress,
+    ThreadProgressSnapshot,
+    format_bytes,
+    format_eta,
+    format_speed,
+)
+from fastdl.state import (
+    build_state,
+    load_state,
+    part_path,
+    remove_state,
+    same_dest,
+    save_state,
+    state_path,
+)
+
+
+class TestNetHelpers(unittest.TestCase):
+    def test_sanitize_filename_blocks_traversal_and_reserved_names(self) -> None:
+        self.assertEqual(sanitize_filename("../../etc/passwd"), "passwd")
+        self.assertEqual(sanitize_filename(r"C:\temp\a?.bin"), "a_.bin")
+        self.assertTrue(sanitize_filename("CON.txt").startswith("_"))
+        self.assertTrue(sanitize_filename("nul").startswith("_"))
+        self.assertEqual(sanitize_filename("..."), "download")
+        self.assertEqual(sanitize_filename(None), "download")
+        self.assertLessEqual(len(sanitize_filename("x" * 500 + ".zip")), 180)
+
+    def test_filename_from_url_and_headers(self) -> None:
+        self.assertEqual(filename_from_url("https://x.test/a/b/file.bin?q=1"), "file.bin")
+        self.assertEqual(filename_from_url("https://x.test/"), "download")
+        rfc5987 = "attachment; filename*=UTF-8''%E4%B8%AD%E6%96%87.txt"
+        self.assertEqual(filename_from_headers({"Content-Disposition": rfc5987}), "中文.txt")
+        plain = 'attachment; filename="report 2025.pdf"'
+        self.assertEqual(filename_from_headers({"Content-Disposition": plain}), "report 2025.pdf")
+        self.assertIsNone(filename_from_headers({}))
+
+    def test_content_range_parsing(self) -> None:
+        self.assertEqual(parse_content_range("bytes 0-99/1000"), (0, 99, 1000))
+        self.assertEqual(parse_content_range("bytes 10-19/*"), (10, 19, None))
+        self.assertIsNone(parse_content_range("nonsense"))
+        self.assertEqual(parse_unsatisfied_range("bytes */1234"), 1234)
+        self.assertIsNone(parse_unsatisfied_range(None))
+
+    def test_headers_include_range_and_custom_values(self) -> None:
+        config = DownloadConfig(headers={"X-Token": "abc"}, user_agent="unit-test")
+        headers = build_headers(config)
+        self.assertEqual(headers["X-Token"], "abc")
+        self.assertEqual(headers["User-Agent"], "unit-test")
+        ranged = request_headers(config, start=10, end=19)
+        self.assertEqual(ranged["Range"], "bytes=10-19")
+        self.assertEqual(ranged["X-Token"], "abc")
+
+    def test_resolve_dest_file_and_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            directory = root / "out"
+            directory.mkdir()
+            self.assertEqual(resolve_dest(directory, DownloadConfig(), "a.bin"), directory / "a.bin")
+            self.assertEqual(resolve_dest(root / "x.bin", DownloadConfig(), "a.bin"), root / "x.bin")
+            self.assertEqual(
+                resolve_dest(None, DownloadConfig(download_dir=root), "a.bin"),
+                root / "a.bin",
+            )
+
+
+class TestConfigValidation(unittest.TestCase):
+    def test_explicit_config_values(self) -> None:
+        config = DownloadConfig(
+            chunk_size="2M",
+            rate_limit="100K",
+            threads="3",
+            headers={"A": 1},
+            retry_jitter="0.1",
+        )
+        self.assertEqual(config.chunk_size, 2 * 1024 * 1024)
+        self.assertEqual(config.rate_limit, 100 * 1024)
+        self.assertEqual(config.threads, 3)
+        self.assertEqual(config.headers, {"A": "1"})
+        self.assertAlmostEqual(config.retry_jitter, 0.1)
+
+    def test_invalid_values_raise_config_error(self) -> None:
+        bad_values = [
+            {"thread_mode": "dynamic", "min_threads": 10, "max_threads": 2},
+            {"retry_jitter": 1.5},
+            {"timeout_ms": 0},
+            {"max_retries": -1},
+            {"headers": {"range": "bytes=0-1"}},
+            {"expected_hash": "sha1:abcd", "hash_type": "sha256"},
+        ]
+        for values in bad_values:
+            with self.subTest(values=values):
+                with self.assertRaises(ConfigError):
+                    DownloadConfig(**values)
+
+    def test_custom_rule_must_be_callable(self) -> None:
+        with self.assertRaises(ConfigError):
+            DownloadConfig(thread_mode="custom")
+        config = DownloadConfig(thread_mode="custom", thread_rule=lambda ctx: 2)
+        self.assertEqual(config.thread_rule(None), 2)
+
+    def test_rate_limit_zero_disables_limit(self) -> None:
+        self.assertIsNone(DownloadConfig(rate_limit=0).rate_limit)
+        self.assertIsNone(DownloadConfig(rate_limit="0").rate_limit)
+
+    def test_parse_size_rejects_negative_and_unknown_units(self) -> None:
+        for value in ("-1M", "12XB", ""):
+            with self.subTest(value=value):
+                with self.assertRaises(ConfigError):
+                    parse_size(value)
+
+
+class TestStateHelpers(unittest.TestCase):
+    def test_state_roundtrip_and_corruption(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state_file = state_path(root, "file.bin")
+            state = build_state(
+                url="https://x.test/file.bin",
+                final_url="https://x.test/file.bin",
+                filename="file.bin",
+                dest=root / "file.bin",
+                total_size=100,
+                etag='"v1"',
+                last_modified=None,
+                chunk_size=32,
+                segments=[{"index": 0, "start": 0, "end": 31, "downloaded": 10, "completed": False}],
+                expected_hash=None,
+                hash_type="sha256",
+            )
+            save_state(state_file, state)
+            loaded = load_state(state_file)
+            self.assertIsNotNone(loaded)
+            assert loaded is not None
+            self.assertEqual(loaded["total_size"], 100)
+            self.assertEqual(loaded["version"], 1)
+
+            state_file.write_text("{broken", encoding="utf-8")
+            self.assertIsNone(load_state(state_file))
+            state_file.write_text('{"version": 999}', encoding="utf-8")
+            self.assertIsNone(load_state(state_file))
+            remove_state(state_file)
+            self.assertFalse(state_file.exists())
+            remove_state(state_file)  # idempotent
+
+    def test_part_path_is_one_based(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertEqual(part_path(root, "a.bin", 0).name, "a.bin.part-1")
+            self.assertEqual(part_path(root, "a.bin", 9).name, "a.bin.part-10")
+
+    def test_same_dest_normalises_paths(self) -> None:
+        self.assertTrue(same_dest("a/../b.bin", "b.bin"))
+        self.assertFalse(same_dest("a.bin", "b.bin"))
+
+
+class TestProgressHelpers(unittest.TestCase):
+    def test_formatters(self) -> None:
+        self.assertEqual(format_bytes(0), "0 B")
+        self.assertEqual(format_bytes(1024), "1.0 KiB")
+        self.assertEqual(format_bytes(None), "?")
+        self.assertEqual(format_speed(0), "0 B/s")
+        self.assertEqual(format_speed(2048), "2.0 KiB/s")
+        self.assertEqual(format_eta(65), "01:05")
+        self.assertEqual(format_eta(3661), "1:01:01")
+        self.assertEqual(format_eta(None), "--:--")
+        self.assertEqual(format_eta(float("nan")), "--:--")
+
+    def test_thread_snapshot_serialisation(self) -> None:
+        thread = ThreadProgress(
+            thread_id=1,
+            name="fastdl-w0",
+            status="downloading",
+            segment=0,
+            start=0,
+            end=99,
+            downloaded=50,
+            total=100,
+        )
+        snapshot = ThreadProgressSnapshot(
+            url="https://x.test/a",
+            filename="a",
+            status="downloading",
+            downloaded=50,
+            total=100,
+            threads=[thread],
+        )
+        self.assertTrue(snapshot.active)
+        self.assertEqual(snapshot.percent, 50.0)
+        self.assertEqual(snapshot.active_threads, 1)
+        payload = snapshot.as_dict()
+        self.assertEqual(payload["threads"][0]["name"], "fastdl-w0")
+        self.assertEqual(payload["percent"], 50.0)
+        self.assertFalse(ThreadProgressSnapshot(status="completed").active)
+        self.assertFalse(ThreadProgressSnapshot(status="error").active)
+
+    def test_console_progress_renders_done(self) -> None:
+        from io import StringIO
+
+        stream = StringIO()
+        renderer = ConsoleProgress(stream=stream, interval=0.0)
+        renderer(
+            ProgressInfo(
+                url="https://x.test/a",
+                filename="a.bin",
+                status="completed",
+                downloaded=1024,
+                total=1024,
+                speed=2048.0,
+                elapsed=1.0,
+                checksum="abcd1234",
+            )
+        )
+        output = stream.getvalue()
+        self.assertIn("[done]", output)
+        self.assertIn("a.bin", output)
+
+
+class TestBackendEdgeCases(unittest.TestCase):
+    def test_run_parallel_empty(self) -> None:
+        self.assertEqual(run_parallel([], 4), [])
+
+    def test_run_parallel_rejects_zero_workers(self) -> None:
+        with self.assertRaises(ValueError):
+            run_parallel([lambda: 1], 0)
+
+    def test_thread_join_timeout_keeps_worker_alive(self) -> None:
+        gate = threading.Event()
+        worker = BackendThread(target=gate.wait, name="timeout-probe", daemon=True)
+        worker.start()
+        worker.join(timeout=0.01)
+        self.assertTrue(worker.is_alive())
+        gate.set()
+        worker.join(2.0)
+        self.assertFalse(worker.is_alive())
+
+    def test_thread_start_twice_fails(self) -> None:
+        worker = BackendThread(target=lambda: None, name="once", daemon=True)
+        worker.start()
+        worker.join(2.0)
+        with self.assertRaises(RuntimeError):
+            worker.start()
+
+
+if __name__ == "__main__":
+    unittest.main()
