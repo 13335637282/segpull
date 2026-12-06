@@ -1,0 +1,58 @@
+# Copy to fastdl.toml (project) or ~/.config/fastdl/config.toml.
+# Precedence: explicit arguments > environment variables > this file > defaults.
+
+[fastdl]
+# Destination default directory; a per-call dest wins.
+download_dir = "downloads"
+
+# Directory for {Filename}.part-N chunks. Relative paths resolve from the
+# current working directory. Omit for a hidden .{Filename}.parts directory
+# next to the final file.
+# part_dir = "cache/parts"
+
+# Fixed thread count, or dynamic/custom thread selection.
+threads = 8
+thread_mode = "fixed"          # fixed | dynamic | custom
+min_threads = 2
+max_threads = 16
+
+# Chunk size per segment, capped so segments never exceed max_segments.
+chunk_size = "4M"
+max_segments = 2048
+read_size = "64K"
+
+# Per-socket-operation timeout in milliseconds.
+timeout_ms = 3000
+
+# Retries with exponential backoff and jitter.
+max_retries = 5
+retry_backoff = 0.5
+retry_backoff_max = 30
+retry_jitter = 0.2
+
+# Token-bucket limit in bytes per second (accepts "2M").
+# rate_limit = "2M"
+
+# Checksum policy. expected_hash is usually passed per file.
+hash_type = "sha256"
+verify = true
+# expected_hash = "0123..."
+
+# Resume/part lifecycle.
+resume = true
+delete_parts = true
+keep_parts_on_error = true
+state_flush_interval = 1.0
+
+# Refresh a signed URL after a 401/403/410 is configured in Python via
+# url_refresher=...; it cannot be expressed in TOML.
+
+# Logging.
+log_file = "logs/fastdl.log"
+log_level = "INFO"
+log_console = true
+
+# Networking.
+# user_agent = "fastdl/0.1.0"
+# proxy = "http://127.0.0.1:7890"
+# verify_tls = true

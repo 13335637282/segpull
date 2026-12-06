@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fastdl"
+version = "0.1.0"
+description = "A dependency-free, multi-threaded HTTP downloader with resume, checksum verification, rate limiting and batch support."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "fastdl contributors" }]
+keywords = ["download", "downloader", "multithread", "resume", "http", "range"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Internet :: WWW/HTTP",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[project.scripts]
+fastdl = "fastdl.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["fastdl*"]
+
+[tool.setuptools.package-data]
+fastdl = ["py.typed", "*.pyi"]

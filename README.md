@@ -1,0 +1,398 @@
+# fastdl
+
+一个**零运行时依赖**（仅标准库）、面向大文件的多线程 HTTP 下载库。
+
+支持多线程分片、断点续传、超时/卡顿自动重试、过期链接刷新、限速、校验、批量并发、分片落盘、进度回调、日志、配置文件与环境变量。
+
+- Python 3.11+
+- Windows / Linux / macOS
+- 纯 Python 回退只依赖 `urllib`、`hashlib`、`threading` 等标准库
+- 可选 C++17 后端把线程创建与 worker 调度交给原生代码；无编译器时自动降级
+
+## 安装
+
+```bash
+pip install .
+# 开发模式
+pip install -e .[dev]
+```
+
+安装时会**尝试**编译可选的 C++ 扩展。没有 C++ 编译器、编译失败或平台不支持时，安装不会失败，运行时会自动使用纯 Python 线程后端。
+
+安装后提供 `fastdl` 命令行。
+
+## C++ 后端与纯 Python 回退
+
+多线程的“线程创建 + worker 调度”位于 `native/fastdl_native.cpp`，通过 CPython C API 暴露 `Thread` 和 `run_parallel`。Python 侧保留了完全等价的回退实现：
+
+| 层 | 原生可用 | 原生不可用 |
+| --- | --- | --- |
+| 线程对象 | C++ `Thread`（`std::thread` 包装） | `threading.Thread` |
+| 批量任务 | C++ `run_parallel` 原生池 | `ThreadPoolExecutor.map` |
+| 下载/续传/校验/合并 | Python | Python（完全一致） |
+
+`fastdl/_native.pyi`、`fastdl/_backend.pyi` 为原生接口和选择层提供类型注解。构建失败不会影响 `pip install`：`setup.py` 的 `OptionalBuildExt` 会捕获编译/链接错误并打印警告；导入阶段任何加载失败也会回退。
+
+```python
+import fastdl
+
+print(fastdl.backend_name)      # "cpp" 或 "python"
+print(fastdl.HAS_NATIVE)        # True/False
+print(fastdl.backend_info())    # {"backend": ..., "native": ..., "error": ...}
+```
+
+Linux/macOS 可用系统编译器；Windows 下如果存在 MinGW `g++` 会自动使用 `mingw32`，否则尝试默认 MSVC。强制使用纯 Python 后端只需不构建扩展（例如从源码目录直接运行且不存在 `.pyd`）。
+
+## 快速开始
+
+```python
+from fastdl import download
+
+result = download(
+    "https://example.com/big.iso",
+    "downloads/",              # 目录（以 / 结尾或已存在）或完整文件路径
+    threads=8,
+    chunk_size="4M",
+    expected_hash="<sha256>",  # 可选
+)
+print(result.path, result.size, result.elapsed, result.checksum)
+```
+
+`download()` 返回 `DownloadResult`：
+
+| 字段 | 说明 |
+| --- | --- |
+| `url` / `path` | 原始 URL / 最终文件路径 |
+| `size` | 字节数 |
+| `elapsed` | 耗时（秒） |
+| `retries` | 重试次数 |
+| `skipped` | 是否因目标文件已完整而跳过 |
+| `checksum` / `hash_type` | 校验值 |
+| `threads` | 实际使用的线程数 |
+| `success` / `error` | 是否成功 / 失败原因 |
+
+失败时默认抛出 `FastDLError` 子类；批量模式默认把失败保存在结果里。
+
+## 批量并发下载
+
+```python
+from fastdl import DownloadManager, ConsoleProgress
+
+urls = [
+    "https://example.com/a.bin",
+    "https://example.com/b.bin",
+    "https://example.com/c.bin",
+]
+
+manager = DownloadManager(concurrency=3)   # 同时下载 3 个文件
+results = manager.download_all(
+    urls,
+    dest="downloads/",
+    threads=4,                             # 每个文件 4 个分片线程
+    progress=ConsoleProgress(),
+    raise_on_error=False,                  # True 时首个失败向上抛出
+)
+for item in results:
+    print(item.url, item.success, item.error)
+```
+
+`download_many(urls, concurrency=3, ...)` 是等价的快捷函数。
+
+## 断点续传与分片
+
+下载过程中的数据先写入 part 目录，默认是目标文件旁边的隐藏目录：
+
+```text
+downloads/
+├── big.iso
+└── .big.iso.parts/
+    ├── big.iso.part-1
+    ├── big.iso.part-2
+    ├── big.iso.part-3
+    └── big.iso.fastdl-state.json
+```
+
+- 分片编号从 **1** 开始：`{Filename}.part-1`、`{Filename}.part-2`……
+- 断点信息（URL、ETag、Last-Modified、文件大小、分片布局、各分片进度）持久化到 `{Filename}.fastdl-state.json`。
+- 再次下载同一目标时自动读取状态，只补缺失字节。
+- 全部完成后合并为完整文件，边合并边计算哈希，校验通过后原子替换目标文件。
+- 默认成功后删除 part 文件和状态文件；`delete_parts=False` 可保留。
+- 失败时默认保留分片，便于下次续传（`keep_parts_on_error=False` 可改为失败即清理）。
+- 若服务器不支持 `Range`，自动退化为单流下载。
+
+自定义分片目录：
+
+```python
+download(url, "downloads/big.iso", part_dir="cache/parts")
+```
+
+## 线程模式
+
+```python
+# 固定线程数
+download(url, threads=16, thread_mode="fixed")
+
+# 动态线程：从 min_threads 开始，按吞吐量自动增减，最多 max_threads
+download(url, thread_mode="dynamic", min_threads=2, max_threads=16)
+
+# 自定义规则：函数接收 ThreadContext，返回线程数
+def rule(ctx):
+    if ctx.total_size and ctx.total_size > 500 * 1024**2:
+        return 12
+    return 4
+
+download(url, thread_mode="custom", thread_rule=rule)
+```
+
+`ThreadContext` 包含 `url`、`filename`、`total_size`、`supports_ranges`、`config`。
+
+## 超时、重试与过期链接
+
+- `timeout_ms`：连接/读取超时，默认 **3000 ms**。分片读取超时后自动重试，并从已落盘的字节处续传。
+- `max_retries`：默认 5。
+- `retry_backoff` / `retry_backoff_max` / `retry_jitter`：指数退避，默认 0.5s 起、上限 30s、20% 抖动。
+- 429/5xx、超时、连接重置等可重试错误会自动重试。
+- 401/403/410 视为签名链接可能过期；配置 `url_refresher` 后，会先刷新 URL 再重新探测并续传：
+
+```python
+def refresh(old_url: str) -> str:
+    return api.create_signed_url(key)
+
+download(
+    signed_url,
+    "downloads/archive.zip",
+    url_refresher=refresh,
+)
+```
+
+## 限速、chunk_size 与校验
+
+```python
+download(
+    url,
+    "downloads/big.bin",
+    rate_limit="2M",          # 字节/秒，也接受 524288 这样的整数
+    chunk_size="8M",          # 每个分片大小
+    max_segments=2048,        # 分片数上限，自动放大 chunk_size
+    hash_type="sha256",
+    expected_hash="...",
+    verify=True,              # 无 expected_hash 时也计算并返回哈希
+)
+```
+
+`parse_size` 支持 `1024`、`"512K"`、`"4M"`、`"1.5GiB"`；K/KB/KiB 均按 1024 计算。
+
+## 进度回调
+
+```python
+from fastdl import download, format_bytes, format_speed
+
+def on_progress(info):
+    print(
+        f"\r{info.filename} {info.percent:5.1f}% "
+        f"{format_bytes(info.downloaded)}/{format_bytes(info.total)} "
+        f"{format_speed(info.speed)} threads={info.threads}",
+        end="",
+    )
+
+download(url, "downloads/", progress=on_progress)
+```
+
+`ProgressInfo` 常用字段：`status`、`downloaded`、`total`、`speed`、`eta`、`threads`、`retries`、`elapsed`、`fraction`、`percent`、`error`。状态包括 `starting`、`probing`、`downloading`、`retrying`、`merging`、`verifying`、`completed`、`skipped`、`cancelled`、`error`。
+
+回调可能来自下载线程，应保持轻量、线程安全；默认约每 0.1 秒触发一次。
+
+## 读取每个线程的进度
+
+`Downloader.thread_progress()` 可以在下载进行时从**另一个线程**读取每个 worker 的实时状态；它只读取计数器，不会等待网络 I/O，也不会打断下载：
+
+```python
+import threading
+import time
+
+from fastdl import Downloader
+
+downloader = Downloader()
+worker = threading.Thread(
+    target=downloader.download,
+    args=(url, "downloads/big.iso"),
+    kwargs={"threads": 8},
+)
+worker.start()
+
+while worker.is_alive():
+    snapshot = downloader.thread_progress()
+    print(f"\r总进度 {snapshot.percent or 0:5.1f}%  {snapshot.active_threads} 个线程活跃", end="")
+    for item in snapshot.threads:
+        print(
+            f"\n  {item.name} segment={item.segment} "
+            f"status={item.status} "
+            f"{item.percent if item.percent is not None else 0:5.1f}% "
+            f"{item.downloaded}/{item.total}",
+            end="",
+        )
+    time.sleep(0.2)
+
+worker.join()
+```
+
+单个线程的对象是 `ThreadProgress`，字段包括：
+
+- `thread_id` / `name`：线程标识和名称。
+- `status`：`downloading`、`retrying`、`waiting`、`finished`、`error`、`cancelled`。
+- `segment` / `start` / `end`：当前分片编号和字节范围（绝对偏移）。
+- `downloaded` / `total` / `percent`：**当前分片**的进度。
+- `bytes_done` / `segments_done`：该线程累计完成的字节数和分片数。
+- `speed`：两次读取之间的线程速度估算；第一次读取为 0。
+- `error`：线程失败时的异常文本。
+
+`ThreadProgressSnapshot` 是整个下载的快照，包含 `status`、`downloaded`、`total`、`percent`、`speed`、`elapsed`、`active_threads` 和 `threads` 列表；`snapshot.as_dict()` 可直接序列化为 JSON。
+
+- 下载开始前调用返回 `status="idle"` 的空快照。
+- 下载结束后保留最后一次快照，便于查看各线程最终状态。
+- 不要在调用 `download()` 的同一个线程里轮询（会阻塞）；用上面的工作线程或 `progress` 回调。
+
+取消下载：
+
+```python
+import threading
+from fastdl import DownloadConfig, Downloader
+
+cancel = threading.Event()
+downloader = Downloader(DownloadConfig(cancel_event=cancel))
+# 另一个线程里：cancel.set()
+downloader.download(url, "downloads/big.bin")
+```
+
+取消后分片和状态保留，下次调用同一目标会自动续传。
+
+## 配置文件与环境变量
+
+优先级：**显式参数 > 环境变量 > 配置文件 > 默认值**。
+
+默认会依次查找：
+
+1. `FASTDL_CONFIG` 指定的文件
+2. `./fastdl.toml`
+3. `./fastdl.json`
+4. `~/.config/fastdl/config.toml`
+5. `%APPDATA%/fastdl/config.toml`
+
+TOML 可写根级字段，也可放在 `[fastdl]` 或 `[tool.fastdl]` 下：
+
+```toml
+[fastdl]
+download_dir = "downloads"
+part_dir = "cache/parts"
+threads = 8
+thread_mode = "dynamic"
+min_threads = 2
+max_threads = 16
+chunk_size = "4M"
+max_segments = 2048
+timeout_ms = 3000
+max_retries = 5
+retry_backoff = 0.5
+retry_backoff_max = 30
+retry_jitter = 0.2
+rate_limit = "2M"
+hash_type = "sha256"
+verify = true
+resume = true
+delete_parts = true
+log_file = "logs/fastdl.log"
+log_level = "INFO"
+log_console = true
+```
+
+```python
+from fastdl import DownloadConfig
+
+cfg = DownloadConfig.load("my-fastdl.toml")        # 读文件 + 环境变量
+cfg = DownloadConfig.load(threads=16, rate_limit=None)  # 再覆盖
+```
+
+常用环境变量：
+
+| 变量 | 对应字段 |
+| --- | --- |
+| `FASTDL_DOWNLOAD_DIR` | 保存目录 |
+| `FASTDL_PART_DIR` | 分片目录 |
+| `FASTDL_THREADS` | 分片线程数 |
+| `FASTDL_THREAD_MODE` | `fixed` / `dynamic` / `custom` |
+| `FASTDL_MIN_THREADS` / `FASTDL_MAX_THREADS` | 动态线程边界 |
+| `FASTDL_CHUNK_SIZE` | 分片大小 |
+| `FASTDL_READ_SIZE` | 单次读取大小 |
+| `FASTDL_MAX_SEGMENTS` | 分片数上限 |
+| `FASTDL_TIMEOUT_MS` | 超时毫秒 |
+| `FASTDL_MAX_RETRIES` | 重试次数 |
+| `FASTDL_RETRY_BACKOFF` / `FASTDL_RETRY_BACKOFF_MAX` / `FASTDL_RETRY_JITTER` | 退避 |
+| `FASTDL_RATE_LIMIT` | 限速（字节/秒） |
+| `FASTDL_HASH_TYPE` / `FASTDL_EXPECTED_HASH` | 校验 |
+| `FASTDL_VERIFY` / `FASTDL_RESUME` / `FASTDL_DELETE_PARTS` | 开关 |
+| `FASTDL_OVERWRITE` / `FASTDL_SKIP_EXISTING` / `FASTDL_KEEP_PARTS_ON_ERROR` | 文件生命周期 |
+| `FASTDL_STATE_FLUSH_INTERVAL` / `FASTDL_REFRESH_INTERVAL` | 状态与链接刷新 |
+| `FASTDL_PROGRESS_INTERVAL` / `FASTDL_SCALE_INTERVAL` | 进度与动态线程 |
+| `FASTDL_LOG_FILE` / `FASTDL_LOG_LEVEL` / `FASTDL_LOG_CONSOLE` | 日志 |
+| `FASTDL_USER_AGENT` / `FASTDL_PROXY` / `FASTDL_VERIFY_TLS` | 网络 |
+| `FASTDL_CONFIG` | 指定配置文件 |
+
+布尔值接受 `1/0`、`true/false`、`yes/no`、`on/off`。
+
+## 日志
+
+```python
+download(
+    url,
+    "downloads/",
+    log_file="logs/download.log",
+    log_level="DEBUG",
+    log_console=True,
+)
+```
+
+文件日志使用 5 MB × 3 的轮转；控制台日志默认开启。日志记录探测、分片规划、续传、重试、链接刷新、合并、校验、完成和失败。
+
+## 命令行
+
+```bash
+fastdl URL -o downloads/ -t 8 --chunk-size 8M
+fastdl URL1 URL2 URL3 -d downloads/ --concurrency 3 --rate-limit 2M
+fastdl URL --mode dynamic --min-threads 2 --max-threads 16
+fastdl URL --expected-hash <sha256> --json
+fastdl URL -t 4 --thread-progress
+fastdl --help
+```
+
+常用参数：`-o/--output`、`-d/--dir`、`-t/--threads`、`--thread-progress`、`--mode`、`--min-threads`、`--max-threads`、`--chunk-size`、`--max-segments`、`--timeout-ms`、`--retries`、`--rate-limit`、`--hash`、`--expected-hash`、`--part-dir`、`--config`、`--concurrency`、`--overwrite`、`--no-verify`、`--no-resume`、`--keep-parts`、`--log-file`、`--log-level`、`--json`、`-q/--quiet`。
+
+`--thread-progress` 只对单文件下载生效，会每 0.5 秒打印一行各 worker 的完成百分比；批量模式请使用 `progress` 回调或 `--json`。
+
+## 文件布局与并发安全
+
+- 完成文件：`dest`（默认 `download_dir/<服务器文件名>`）。
+- 分片：`part_dir/<filename>.part-N`，默认 `dest.parent/.<filename>.parts/`。
+- 状态：`part_dir/<filename>.fastdl-state.json`，原子写入（临时文件 + `fsync` + `os.replace`）。
+- 合并临时文件：`dest.parent/.<filename>.fastdl.tmp`。
+- 不要把同一个目标文件同时交给两个进程下载；单进程内请勿对同一目标并发调用。
+- 断点信息与服务器文件大小/ETag/Last-Modified 绑定；源文件变化时会放弃旧分片并重新下载。
+
+## 限制
+
+- 仅支持 HTTP/HTTPS；不支持 FTP、磁力链接等。
+- 多线程分片依赖服务器支持 `Range`；不支持时自动单流。
+- 不会自动处理登录、Cookie 或复杂鉴权，可通过 `headers` 传入。
+- 文件名会做路径穿越和 Windows 保留名清理。
+- 代理通过 `proxy=` 传入（HTTP/HTTPS 代理 URL）。
+
+## 测试
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+测试使用本地 HTTP 服务，覆盖多线程、Range 回退、重定向、校验失败、断点续传、超时重试、过期链接刷新、限速、动态线程、批量隔离、CLI、原生/回退后端等场景。C++ 扩展是否参与测试由 `fastdl.HAS_NATIVE` 决定；隐藏 `.pyd` 后同一套测试会自动走纯 Python 路径。
+
+## License
+
+MIT

@@ -1,0 +1,378 @@
+"""HTTP probing and small networking helpers (standard library only)."""
+
+from __future__ import annotations
+
+import email.message
+import http.client
+import os
+import re
+import ssl
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Mapping, Optional
+
+from .config import DownloadConfig
+from .errors import ProbeError
+
+_CONTENT_RANGE_RE: re.Pattern[str] = re.compile(r"bytes\s+(\d+)-(\d+)/(\d+|\*)", re.I)
+_UNSATISFIED_RANGE_RE: re.Pattern[str] = re.compile(r"bytes\s+\*/(\d+)", re.I)
+_INVALID_WIN_CHARS: re.Pattern[str] = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+_WIN_RESERVED: set[str] = {
+    "con", "prn", "aux", "nul",
+    *(f"com{i}" for i in range(1, 10)),
+    *(f"lpt{i}" for i in range(1, 10)),
+}
+
+
+@dataclass
+class SourceInfo:
+    """Result of probing a remote URL."""
+
+    url: str
+    final_url: str
+    filename: str
+    size: int | None
+    supports_ranges: bool
+    etag: str | None = None
+    last_modified: str | None = None
+    content_type: str | None = None
+    status: int | None = None
+
+    @property
+    def resumable(self) -> bool:
+        """Return whether the source can be resumed from a known size."""
+        return bool(self.supports_ranges and self.size is not None)
+
+
+def make_opener(*, proxy: str | None = None, verify_tls: bool = True) -> urllib.request.OpenerDirector:
+    """Build a urllib opener with optional proxy and TLS-verification settings."""
+    handlers: list[urllib.request.BaseHandler] = []
+    if proxy:
+        handlers.append(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
+    if not verify_tls:
+        context = ssl._create_unverified_context()  # noqa: SLF001 - intentional opt-out
+        handlers.append(urllib.request.HTTPSHandler(context=context))
+    return urllib.request.build_opener(*handlers)
+
+
+def build_headers(config: DownloadConfig) -> dict[str, str]:
+    """Build base request headers without any Range header."""
+    headers = {
+        "User-Agent": config.user_agent,
+        "Accept": "*/*",
+        # Range correctness requires byte-for-byte content; transparent
+        # compression would invalidate offsets.
+        "Accept-Encoding": "identity",
+    }
+    headers.update(config.headers)
+    return headers
+
+
+def sanitize_filename(name: str | None, default: str = "download") -> str:
+    """Turn a remote name into a safe local file name."""
+
+    if not name:
+        return default
+    name = urllib.parse.unquote(str(name))
+    name = name.replace("\\", "/")
+    name = name.rsplit("/", 1)[-1]
+    name = _INVALID_WIN_CHARS.sub("_", name).strip().strip(".")
+    if not name or name in {".", ".."}:
+        return default
+    stem, dot, suffix = name.partition(".")
+    if stem.lower() in _WIN_RESERVED:
+        name = f"_{name}"
+    if len(name) > 180:
+        suffix = Path(name).suffix[:20]
+        name = name[: 180 - len(suffix)] + suffix
+    return name or default
+
+
+def filename_from_url(url: str, default: str = "download") -> str:
+    """Derive a sanitised filename from the URL path."""
+    path = urllib.parse.urlparse(url).path
+    return sanitize_filename(urllib.parse.unquote(path.rsplit("/", 1)[-1]), default)
+
+
+def filename_from_headers(headers: Mapping[str, str] | email.message.Message) -> str | None:
+    """Extract a filename from ``Content-Disposition``, if present."""
+    raw = headers.get("Content-Disposition") or headers.get("content-disposition")
+    if not raw:
+        return None
+    # RFC 5987: filename*=UTF-8''%E4%B8%AD%E6%96%87.txt
+    match = re.search(r"filename\*\s*=\s*([^;]+)", raw, re.I)
+    if match:
+        value = match.group(1).strip().strip('"')
+        parts = value.split("'", 2)
+        candidate = parts[2] if len(parts) == 3 else value
+        candidate = urllib.parse.unquote(candidate)
+        if candidate:
+            return sanitize_filename(candidate)
+    # Plain quoted or unquoted filename. The Message helper handles RFC 2231
+    # continuations; fall back to a regex for simplicity.
+    message = email.message.Message()
+    message["Content-Disposition"] = raw
+    try:
+        candidate = message.get_filename()
+    except Exception:  # pragma: no cover - defensive
+        candidate = None
+    if not candidate:
+        match = re.search(r'filename\s*=\s*"((?:[^"\\]|\\.)*)"', raw, re.I)
+        if match:
+            candidate = match.group(1)
+        else:
+            match = re.search(r"filename\s*=\s*([^;]+)", raw, re.I)
+            candidate = match.group(1).strip() if match else None
+    if candidate:
+        return sanitize_filename(candidate)
+    return None
+
+
+def parse_content_range(value: str | None) -> tuple[int, int, int | None] | None:
+    """Parse a ``bytes start-end/total`` Content-Range value."""
+    if not value:
+        return None
+    match = _CONTENT_RANGE_RE.search(value)
+    if match:
+        start = int(match.group(1))
+        end = int(match.group(2))
+        total = None if match.group(3) == "*" else int(match.group(3))
+        return start, end, total
+    return None
+
+
+def parse_unsatisfied_range(value: str | None) -> int | None:
+    """Parse a ``bytes */total`` unsatisfied-range value."""
+    if not value:
+        return None
+    match = _UNSATISFIED_RANGE_RE.search(value)
+    return int(match.group(1)) if match else None
+
+
+def _int_header(headers: Mapping[str, str], name: str) -> int | None:
+    """Read an integer header, returning ``None`` when missing or invalid."""
+    raw = headers.get(name)
+    if raw is None:
+        return None
+    try:
+        return int(str(raw).strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def _accepts_ranges(headers: Mapping[str, str]) -> bool:
+    """Return whether ``Accept-Ranges`` advertises byte ranges."""
+    raw = headers.get("Accept-Ranges")
+    return bool(raw and "bytes" in str(raw).lower())
+
+
+def _info_from_response(
+    response: http.client.HTTPResponse,
+    *,
+    url: str,
+    status: int | None = None,
+    forced_size: int | None = None,
+    supports_ranges: bool | None = None,
+) -> SourceInfo:
+    """Build :class:`SourceInfo` from a live response's headers and URL."""
+    headers = response.headers
+    final_url = response.geturl()
+    size = forced_size if forced_size is not None else _int_header(headers, "Content-Length")
+    content_range = parse_content_range(headers.get("Content-Range"))
+    ranges = supports_ranges if supports_ranges is not None else _accepts_ranges(headers)
+    if content_range is not None:
+        ranges = True
+        if content_range[2] is not None:
+            size = content_range[2]
+    disposition_name = filename_from_headers(headers)
+    filename = disposition_name or filename_from_url(final_url)
+    return SourceInfo(
+        url=url,
+        final_url=final_url,
+        filename=filename,
+        size=size,
+        supports_ranges=bool(ranges),
+        etag=headers.get("ETag"),
+        last_modified=headers.get("Last-Modified"),
+        content_type=headers.get("Content-Type"),
+        status=status if status is not None else getattr(response, "status", None),
+    )
+
+
+def probe(
+    url: str,
+    config: DownloadConfig,
+    *,
+    opener: urllib.request.OpenerDirector | None = None,
+    timeout: float | None = None,
+) -> SourceInfo:
+    """Inspect a URL (HEAD, then a 1-byte GET) and return its metadata."""
+
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in {"http", "https"}:
+        raise ProbeError(f"unsupported URL scheme {parsed.scheme!r} (only http/https)")
+    if not parsed.netloc:
+        raise ProbeError(f"invalid URL: {url!r}")
+
+    opener = opener or make_opener(proxy=config.proxy, verify_tls=config.verify_tls)
+    headers = build_headers(config)
+    timeout_s = timeout if timeout is not None else config.timeout_ms / 1000.0
+
+    head_info: SourceInfo | None = None
+    head_error: Exception | None = None
+    try:
+        request = urllib.request.Request(url, headers=headers, method="HEAD")
+        with opener.open(request, timeout=timeout_s) as response:
+            head_info = _info_from_response(response, url=url)
+    except urllib.error.HTTPError as exc:
+        head_error = exc
+        code = exc.code
+        try:
+            exc.close()
+        except Exception:  # pragma: no cover
+            pass
+        if code not in {400, 401, 403, 405, 406, 501}:
+            raise ProbeError(
+                f"HEAD {url} failed with HTTP {code}",
+                status=code,
+                retryable=code in {408, 425, 429} or code >= 500,
+            ) from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise ProbeError(f"cannot reach {url}: {exc}") from exc
+
+    if head_info is not None:
+        if head_info.size == 0:
+            return head_info
+        if head_info.size is not None and head_info.supports_ranges:
+            return head_info
+
+    # Either HEAD was rejected or it did not advertise byte ranges. Issue a
+    # one-byte ranged GET, which many servers support even without the header.
+    range_headers = dict(headers)
+    range_headers["Range"] = "bytes=0-0"
+    try:
+        request = urllib.request.Request(url, headers=range_headers, method="GET")
+        with opener.open(request, timeout=timeout_s) as response:
+            status = getattr(response, "status", None)
+            if status == 206:
+                info = _info_from_response(response, url=url, status=status, supports_ranges=True)
+                if info.size is None:
+                    content_range = parse_content_range(response.headers.get("Content-Range"))
+                    if content_range and content_range[2] is not None:
+                        info.size = content_range[2]
+                info.filename = filename_from_headers(response.headers) or (
+                    head_info.filename if head_info else info.filename
+                )
+                return info
+            if status == 200:
+                size = _int_header(response.headers, "Content-Length")
+                info = _info_from_response(
+                    response,
+                    url=url,
+                    status=status,
+                    forced_size=size,
+                    supports_ranges=False,
+                )
+                info.filename = filename_from_headers(response.headers) or (
+                    head_info.filename if head_info else info.filename
+                )
+                return info
+            raise ProbeError(
+                f"unexpected HTTP status {status} while probing {url}",
+                status=status,
+                retryable=status is None or status >= 500,
+            )
+    except urllib.error.HTTPError as exc:
+        if exc.code == 416:
+            total = parse_unsatisfied_range(exc.headers.get("Content-Range"))
+            if total is not None:
+                return SourceInfo(
+                    url=url,
+                    final_url=exc.geturl() or url,
+                    filename=head_info.filename if head_info else filename_from_url(url),
+                    size=total,
+                    supports_ranges=True,
+                    etag=exc.headers.get("ETag") or (head_info.etag if head_info else None),
+                    last_modified=exc.headers.get("Last-Modified")
+                    or (head_info.last_modified if head_info else None),
+                    content_type=head_info.content_type if head_info else None,
+                    status=416,
+                )
+        detail = f" (HEAD also failed: {head_error})" if head_error else ""
+        raise ProbeError(
+            f"GET probe for {url} failed with HTTP {exc.code}{detail}",
+            status=exc.code,
+            retryable=exc.code in {408, 425, 429} or exc.code >= 500,
+        ) from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise ProbeError(f"cannot reach {url}: {exc}") from exc
+
+
+def request_headers(config: DownloadConfig, *, start: int | None = None, end: int | None = None) -> dict[str, str]:
+    """Build headers for an optional byte-range request."""
+    headers = build_headers(config)
+    if start is not None and end is not None:
+        headers["Range"] = f"bytes={start}-{end}"
+    return headers
+
+
+def is_timeout_error(exc: BaseException) -> bool:
+    """Return whether an exception represents a socket timeout."""
+    if isinstance(exc, TimeoutError):
+        return True
+    reason = getattr(exc, "reason", None)
+    if isinstance(reason, TimeoutError):
+        return True
+    text = str(exc).lower()
+    return "timed out" in text or "timeout" in text
+
+
+def is_expired_error(exc: BaseException) -> bool:
+    """Return whether an HTTP error suggests an expired signed URL."""
+    code = getattr(exc, "code", None)
+    return code in {401, 403, 410}
+
+
+def open_url(
+    opener: urllib.request.OpenerDirector,
+    url: str,
+    headers: Mapping[str, str],
+    timeout: float,
+) -> http.client.HTTPResponse:
+    """Open a GET request with an existing opener and header mapping."""
+    request = urllib.request.Request(url, headers=dict(headers), method="GET")
+    return opener.open(request, timeout=timeout)
+
+
+def resolve_dest(dest: str | Path | None, config: DownloadConfig, remote_name: str) -> Path:
+    """Resolve the final destination path from a file/dir hint."""
+
+    filename = sanitize_filename(remote_name)
+    hint = Path(dest) if dest is not None else config.dest
+    if hint is None:
+        base = config.download_dir
+        return base / filename
+    hint = Path(hint)
+    raw = str(hint)
+    looks_like_dir = raw.endswith(("/", "\\")) or hint.is_dir()
+    if looks_like_dir:
+        return hint / filename
+    return hint
+
+
+def ensure_parent(path: Path) -> None:
+    """Create the parent directory of ``path`` when needed."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+
+def display_path(path: Path | None) -> str:
+    """Return ``path`` as text, or an empty string for ``None``."""
+    if path is None:
+        return ""
+    try:
+        return os.fspath(path)
+    except TypeError:  # pragma: no cover
+        return str(path)
