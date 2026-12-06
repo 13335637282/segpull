@@ -176,7 +176,7 @@ class DownloadManager:
             return None
 
         def emit(info: ProgressInfo) -> None:
-            """Stamp the batch file index/count and forward the update."""
+            """Stamp the zero-based batch position/count and forward the update."""
             info.file_index = index
             info.file_count = count
             callback(info)

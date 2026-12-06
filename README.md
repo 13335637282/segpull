@@ -43,6 +43,29 @@ print(fastdl.backend_info())    # {"backend": ..., "native": ..., "error": ...}
 
 Linux/macOS 可用系统编译器；Windows 下如果存在 MinGW `g++` 会自动使用 `mingw32`，否则尝试默认 MSVC。强制使用纯 Python 后端只需不构建扩展（例如从源码目录直接运行且不存在 `.pyd`）。
 
+### 原生构建与排错
+
+```bash
+# 就地构建，便于从源码目录直接测试
+python setup.py build_ext --inplace --force
+
+# 查看当前后端及加载失败原因
+python -c "import fastdl; print(fastdl.backend_name, fastdl.HAS_NATIVE); print(fastdl.backend_info())"
+```
+
+Windows 下若同时安装了 MSVC 和 MinGW，`OptionalBuildExt` 会优先选择可用的 MSVC；没有 `cl.exe` 时自动切到 `g++`（`mingw32`）。构建失败只会打印警告，`pip install .` 仍然成功。若原生扩展存在但加载失败，`backend_info()["error"]` 会保留原因，运行时会使用回退后端。
+
+## 项目结构
+
+```text
+fastdl/                  Python 包（下载、配置、状态、进度、CLI、后端选择）
+native/fastdl_native.cpp 可选 C++17 线程内核
+tests/                  本地 HTTP 端到端测试 + 纯单元测试
+examples/               单文件与批量示例
+```
+
+开发、构建、测试和原生后端约定见 [AGENTS.md](AGENTS.md)。
+
 ## 快速开始
 
 ```python
@@ -391,7 +414,29 @@ fastdl --help
 python -m unittest discover -s tests -v
 ```
 
-测试使用本地 HTTP 服务，覆盖多线程、Range 回退、重定向、校验失败、断点续传、超时重试、过期链接刷新、限速、动态线程、批量隔离、CLI、原生/回退后端等场景。C++ 扩展是否参与测试由 `fastdl.HAS_NATIVE` 决定；隐藏 `.pyd` 后同一套测试会自动走纯 Python 路径。
+测试不依赖 pytest，使用本地 `ThreadingHTTPServer`，覆盖多线程、Range 回退、重定向、校验失败、断点续传、超时重试、过期链接刷新、限速、动态线程、批量隔离、CLI、原生/回退后端等场景。
+
+当前共 **61 个测试**：
+
+- `tests/test_fastdl.py`：端到端下载、批量并发、CLI 和原生后端测试。
+- `tests/test_units.py`：文件名/头解析、配置校验、状态读写、进度格式化和后端边界测试。
+
+并发压力覆盖：
+
+- 原生 `run_parallel`：200 个任务、16 个 worker，校验返回顺序和并发峰值。
+- 原生 `Thread`：64 个线程同时启动、等待、join。
+- 批量下载：7 个文件、4 路文件并发、每文件 3 个分片线程，校验每个文件内容和进度索引。
+- CLI：7 个 URL、`--concurrency 4`、`--json` 批量输出；以及单文件 8 线程高并发参数。
+- 原生专属压力测试在回退环境自动 `skip`。
+
+原生后端与纯 Python 回退必须都验证：
+
+```text
+原生：Ran 61 tests ... OK
+回退：Ran 61 tests ... OK (skipped=2)
+```
+
+Windows 下临时移走 `.pyd`、验证后再移回的命令见 [AGENTS.md](AGENTS.md#强制验证纯-python-回退)。
 
 ## License
 

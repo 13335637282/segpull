@@ -47,6 +47,13 @@ SLOW_DATA = bytes((index * 17 + 3) % 256 for index in range(512_000))
 EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
 
 
+def bulk_payload(name: str) -> bytes:
+    """Return deterministic, per-name payload for concurrent batch tests."""
+    size = 80_000 + (sum(name.encode("utf-8")) % 5) * 20_000
+    seed = sum(name.encode("utf-8")) % 251
+    return bytes((index * 13 + seed) % 256 for index in range(size))
+
+
 class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -62,6 +69,8 @@ class _Handler(BaseHTTPRequestHandler):
     # ------------------------------------------------------------------ helpers
     def _payload(self) -> tuple[bytes, bool, bool]:
         path = self.path.split("?", 1)[0]
+        if path.startswith("/bulk/"):
+            return bulk_payload(path.rsplit("/", 1)[-1]), True, False
         if path == "/empty.bin":
             return b"", True, False
         if path == "/slow.bin":
@@ -600,6 +609,27 @@ class TestDownload(ServerCase):
         self.assertEqual(result.checksum, hashlib.sha256(SLOW_DATA).hexdigest())
         self.assertFalse(part_dir.exists())
 
+    def test_many_files_concurrently(self) -> None:
+        count = 7
+        names = [f"stress-{index}.bin" for index in range(count)]
+        urls = [f"{self.base}/bulk/{name}" for name in names]
+        out = self.tmp / "stress-batch"
+        seen: list[tuple[int, int]] = []
+
+        def on_progress(info: ProgressInfo) -> None:
+            seen.append((info.file_index, info.file_count))
+
+        manager = DownloadManager(self.config(threads=3), concurrency=4)
+        results = manager.download_all(urls, dest=out, progress=on_progress)
+
+        self.assertEqual(len(results), count)
+        self.assertTrue(all(result.success for result in results))
+        for name in names:
+            self.assertEqual((out / name).read_bytes(), bulk_payload(name))
+        self.assertTrue(seen)
+        self.assertEqual({index for index, _ in seen}, set(range(count)))
+        self.assertTrue(all(total == count for _, total in seen))
+
 
 class TestBatch(ServerCase):
     def test_batch_order_and_failure_isolation(self) -> None:
@@ -782,6 +812,112 @@ class TestCli(ServerCase):
         self.assertEqual(code, 0)
         self.assertEqual((out / "data.bin").read_bytes(), DATA)
         self.assertFalse(wrong.exists())
+
+    def test_cli_batch_concurrency_stress(self) -> None:
+        count = 7
+        names = [f"cli-stress-{index}.bin" for index in range(count)]
+        urls = [f"{self.base}/bulk/{name}" for name in names]
+        out = self.tmp / "cli-stress"
+        buffer = StringIO()
+        with redirect_stdout(buffer):
+            code = cli_main(
+                [
+                    *urls,
+                    "-d",
+                    str(out),
+                    "--json",
+                    "--concurrency",
+                    "4",
+                    "--threads",
+                    "3",
+                    "--chunk-size",
+                    "16K",
+                    "--timeout-ms",
+                    "5000",
+                    "--no-console-log",
+                ]
+            )
+        self.assertEqual(code, 0)
+        payload = json.loads(buffer.getvalue())
+        self.assertEqual(len(payload), count)
+        self.assertTrue(all(item["success"] for item in payload))
+        self.assertEqual([item["url"] for item in payload], urls)
+        for name in names:
+            self.assertEqual((out / name).read_bytes(), bulk_payload(name))
+
+    def test_cli_high_thread_count(self) -> None:
+        out = self.tmp / "cli-wide.bin"
+        buffer = StringIO()
+        with redirect_stdout(buffer):
+            code = cli_main(
+                [
+                    f"{self.base}/slow.bin",
+                    "-o",
+                    str(out),
+                    "--threads",
+                    "8",
+                    "--chunk-size",
+                    "16K",
+                    "--rate-limit",
+                    "2M",
+                    "--no-console-log",
+                ]
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(out.read_bytes(), SLOW_DATA)
+
+
+@unittest.skipUnless(HAS_NATIVE, "native C++ backend is not built")
+class TestNativeStress(unittest.TestCase):
+    def test_run_parallel_many_tasks(self) -> None:
+        count = 200
+        workers = 16
+        lock = threading.Lock()
+        state = {"active": 0, "peak": 0}
+
+        def task(index: int) -> int:
+            with lock:
+                state["active"] += 1
+                state["peak"] = max(state["peak"], state["active"])
+            time.sleep(0.002)
+            with lock:
+                state["active"] -= 1
+            return index * 3
+
+        results = run_parallel(
+            [lambda index=index: task(index) for index in range(count)], workers
+        )
+        self.assertEqual(results, [index * 3 for index in range(count)])
+        self.assertGreaterEqual(state["peak"], 2)
+        self.assertLessEqual(state["peak"], workers)
+
+    def test_many_native_threads(self) -> None:
+        count = 64
+        gate = threading.Event()
+        lock = threading.Lock()
+        started: list[int] = []
+
+        def worker(index: int) -> None:
+            with lock:
+                started.append(index)
+            gate.wait(5.0)
+
+        threads = [
+            BackendThread(
+                target=lambda index=index: worker(index),
+                name=f"stress-{index}",
+                daemon=True,
+            )
+            for index in range(count)
+        ]
+        for thread in threads:
+            thread.start()
+        self.assertTrue(all(thread.is_alive() for thread in threads))
+        gate.set()
+        for thread in threads:
+            thread.join(5.0)
+            self.assertFalse(thread.is_alive())
+        self.assertEqual(sorted(started), list(range(count)))
 
 
 if __name__ == "__main__":
