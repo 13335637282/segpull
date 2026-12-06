@@ -1,0 +1,65 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  windows-wheel:
+    name: Build C++ wheel and publish release
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Enable MSVC toolchain
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Build wheel with the C++ backend
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade build
+          python -m build --wheel --outdir dist
+          $wheel = Get-ChildItem dist/*.whl | Select-Object -First 1
+          if (-not $wheel) { throw "No wheel was produced." }
+
+          $pyd = & python -c "import glob, zipfile; print('\n'.join(n for n in zipfile.ZipFile(glob.glob('dist/*.whl')[0]).namelist() if n.endswith('.pyd')))"
+          if (-not $pyd) { throw "Wheel does not contain a native .pyd; refusing to publish a fallback-only build." }
+          Write-Host "Native extension: $pyd"
+
+          $hash = (Get-FileHash $wheel.FullName -Algorithm SHA256).Hash.ToLower()
+          "$hash  $($wheel.Name)" | Set-Content "dist/$($wheel.Name).sha256" -Encoding ascii
+
+      - name: Verify wheel installs and loads the native backend
+        shell: pwsh
+        run: |
+          $wheel = Get-ChildItem dist/*.whl | Select-Object -First 1
+          python -m pip install --force-reinstall --no-deps $wheel.FullName
+          Push-Location $env:RUNNER_TEMP
+          try {
+            python -c "import fastdownloader, sys; print(fastdownloader.backend_info()); sys.exit(0 if fastdownloader.HAS_NATIVE else 1)"
+            if ($LASTEXITCODE -ne 0) { throw "Installed wheel did not load the native backend." }
+          } finally {
+            Pop-Location
+          }
+
+      - name: Create GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $wheel = Get-ChildItem dist/*.whl | Select-Object -First 1
+          $checksum = Get-ChildItem dist/*.sha256 | Select-Object -First 1
+          gh release create $env:GITHUB_REF_NAME $wheel.FullName $checksum.FullName --title "fastdownloader $env:GITHUB_REF_NAME" --generate-notes
