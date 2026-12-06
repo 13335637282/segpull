@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastdl import DownloadManager
+from fastdownloader import DownloadManager
 
 URLS = [
     "https://example.com/a.bin",

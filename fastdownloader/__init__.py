@@ -1,8 +1,8 @@
-"""fastdl: a dependency-free, multi-threaded HTTP downloader.
+"""fastdownloader: a dependency-free, multi-threaded HTTP downloader.
 
 Quick start::
 
-    from fastdl import download
+    from fastdownloader import download
 
     result = download("https://example.com/big.iso", dest="downloads/", threads=8)
     print(result.path, result.size, result.checksum)
@@ -22,6 +22,7 @@ from .errors import (
     DownloadCancelled,
     DownloadFailedError,
     FastDLError,
+    FastDownloaderError,
     IncompleteDownloadError,
     ProbeError,
     RangeNotSupported,
@@ -98,6 +99,7 @@ __all__ = [
     "format_bytes",
     "format_speed",
     "format_eta",
+    "FastDownloaderError",
     "FastDLError",
     "ConfigError",
     "ProbeError",

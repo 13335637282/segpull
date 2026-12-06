@@ -22,7 +22,7 @@ DoneCallback: TypeAlias = Callable[[int, DownloadResult], None]
 class DownloadManager:
     """Download several URLs concurrently.
 
-    Each URL is handled by an independent :class:`~fastdl.downloader._Task`, so
+    Each URL is handled by an independent :class:`~fastdownloader.downloader._Task`, so
     every file also uses its own worker pool.  Keep ``concurrency *
     config.threads`` within a sensible bound for your machine and network.
 

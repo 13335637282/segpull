@@ -148,7 +148,7 @@ class DownloadConfig:
     rate_limit: Optional[int] = None
     """Bytes per second shared by this file's workers. ``None``/``0`` = unlimited."""
     headers: Dict[str, str] = field(default_factory=dict)
-    user_agent: str = "fastdl/0.1.0"
+    user_agent: str = "fastdownloader/0.1.0"
     proxy: Optional[str] = None
     verify_tls: bool = True
     url_refresher: Optional[Callable[[str], str]] = None
@@ -268,7 +268,7 @@ class DownloadConfig:
         self.log_level = str(self.log_level).upper()
         self.headers = {str(k): str(v) for k, v in dict(self.headers or {}).items()}
         if any(key.lower() == "range" for key in self.headers):
-            raise ConfigError("do not set the Range header; fastdl manages ranges itself")
+            raise ConfigError("do not set the Range header; fastdownloader manages ranges itself")
 
     # ------------------------------------------------------------------ config
     @classmethod
@@ -291,7 +291,7 @@ class DownloadConfig:
         unknown = sorted(set(overrides) - _FIELD_NAMES)
         if unknown:
             warnings.warn(
-                f"ignoring unknown fastdl config key(s): {', '.join(unknown)}",
+                f"ignoring unknown fastdownloader config key(s): {', '.join(unknown)}",
                 RuntimeWarning,
                 stacklevel=2,
             )
@@ -323,7 +323,7 @@ def _filter_fields(data: Mapping[str, Any]) -> dict[str, Any]:
     unknown = sorted(set(data) - _FIELD_NAMES)
     if unknown:
         warnings.warn(
-            f"ignoring unknown fastdl config key(s): {', '.join(unknown)}",
+            f"ignoring unknown fastdownloader config key(s): {', '.join(unknown)}",
             RuntimeWarning,
             stacklevel=3,
         )
@@ -338,20 +338,20 @@ def _locate_config(path: str | Path | None) -> Path | None:
             raise ConfigError(f"config file not found: {candidate}")
         return candidate
 
-    env_path = os.environ.get("FASTDL_CONFIG")
+    env_path = os.environ.get("FASTDOWNLOADER_CONFIG")
     if env_path:
         candidate = Path(env_path).expanduser()
         if not candidate.is_file():
-            raise ConfigError(f"FASTDL_CONFIG points to a missing file: {candidate}")
+            raise ConfigError(f"FASTDOWNLOADER_CONFIG points to a missing file: {candidate}")
         return candidate
 
-    candidates = [Path.cwd() / "fastdl.toml", Path.cwd() / "fastdl.json"]
+    candidates = [Path.cwd() / "fastdownloader.toml", Path.cwd() / "fastdownloader.json"]
     home = Path.home()
-    candidates.append(home / ".config" / "fastdl" / "config.toml")
+    candidates.append(home / ".config" / "fastdownloader" / "config.toml")
     if os.name == "nt":
         appdata = os.environ.get("APPDATA")
         if appdata:
-            candidates.append(Path(appdata) / "fastdl" / "config.toml")
+            candidates.append(Path(appdata) / "fastdownloader" / "config.toml")
     for candidate in candidates:
         if candidate.is_file():
             return candidate
@@ -359,7 +359,7 @@ def _locate_config(path: str | Path | None) -> Path | None:
 
 
 def _read_config(path: Path) -> dict[str, Any]:
-    """Load a JSON or TOML config file and unwrap its ``fastdl`` section."""
+    """Load a JSON or TOML config file and unwrap its ``fastdownloader`` section."""
     try:
         if path.suffix.lower() == ".json":
             with path.open("r", encoding="utf-8") as handle:
@@ -374,51 +374,51 @@ def _read_config(path: Path) -> dict[str, Any]:
 
     if not isinstance(raw, dict):
         raise ConfigError(f"config file {path} must contain a mapping")
-    if "fastdl" in raw and isinstance(raw["fastdl"], dict):
-        raw = raw["fastdl"]
-    elif "tool" in raw and isinstance(raw.get("tool"), dict) and "fastdl" in raw["tool"]:
-        raw = raw["tool"]["fastdl"]
+    if "fastdownloader" in raw and isinstance(raw["fastdownloader"], dict):
+        raw = raw["fastdownloader"]
+    elif "tool" in raw and isinstance(raw.get("tool"), dict) and "fastdownloader" in raw["tool"]:
+        raw = raw["tool"]["fastdownloader"]
     return dict(raw)
 
 
 def _env_overrides() -> dict[str, Any]:
-    """Read ``FASTDL_*`` variables into config fields."""
+    """Read ``FASTDOWNLOADER_*`` variables into config fields."""
 
     spec: dict[str, tuple[str, Callable[[str], Any]]] = {
-        "dest": ("FASTDL_DEST", Path),
-        "download_dir": ("FASTDL_DOWNLOAD_DIR", Path),
-        "part_dir": ("FASTDL_PART_DIR", Path),
-        "threads": ("FASTDL_THREADS", int),
-        "thread_mode": ("FASTDL_THREAD_MODE", str),
-        "min_threads": ("FASTDL_MIN_THREADS", int),
-        "max_threads": ("FASTDL_MAX_THREADS", int),
-        "chunk_size": ("FASTDL_CHUNK_SIZE", lambda v: parse_size(v, field_name="FASTDL_CHUNK_SIZE")),
-        "read_size": ("FASTDL_READ_SIZE", lambda v: parse_size(v, field_name="FASTDL_READ_SIZE")),
-        "max_segments": ("FASTDL_MAX_SEGMENTS", int),
-        "timeout_ms": ("FASTDL_TIMEOUT_MS", int),
-        "max_retries": ("FASTDL_MAX_RETRIES", int),
-        "retry_backoff": ("FASTDL_RETRY_BACKOFF", float),
-        "retry_backoff_max": ("FASTDL_RETRY_BACKOFF_MAX", float),
-        "retry_jitter": ("FASTDL_RETRY_JITTER", float),
-        "rate_limit": ("FASTDL_RATE_LIMIT", lambda v: parse_size(v, field_name="FASTDL_RATE_LIMIT")),
-        "hash_type": ("FASTDL_HASH_TYPE", str),
-        "expected_hash": ("FASTDL_EXPECTED_HASH", str),
-        "verify": ("FASTDL_VERIFY", parse_bool),
-        "resume": ("FASTDL_RESUME", parse_bool),
-        "delete_parts": ("FASTDL_DELETE_PARTS", parse_bool),
-        "keep_parts_on_error": ("FASTDL_KEEP_PARTS_ON_ERROR", parse_bool),
-        "overwrite": ("FASTDL_OVERWRITE", parse_bool),
-        "skip_existing": ("FASTDL_SKIP_EXISTING", parse_bool),
-        "state_flush_interval": ("FASTDL_STATE_FLUSH_INTERVAL", float),
-        "refresh_interval": ("FASTDL_REFRESH_INTERVAL", float),
-        "progress_interval": ("FASTDL_PROGRESS_INTERVAL", float),
-        "scale_interval": ("FASTDL_SCALE_INTERVAL", float),
-        "log_file": ("FASTDL_LOG_FILE", Path),
-        "log_level": ("FASTDL_LOG_LEVEL", str),
-        "log_console": ("FASTDL_LOG_CONSOLE", parse_bool),
-        "user_agent": ("FASTDL_USER_AGENT", str),
-        "proxy": ("FASTDL_PROXY", str),
-        "verify_tls": ("FASTDL_VERIFY_TLS", parse_bool),
+        "dest": ("FASTDOWNLOADER_DEST", Path),
+        "download_dir": ("FASTDOWNLOADER_DOWNLOAD_DIR", Path),
+        "part_dir": ("FASTDOWNLOADER_PART_DIR", Path),
+        "threads": ("FASTDOWNLOADER_THREADS", int),
+        "thread_mode": ("FASTDOWNLOADER_THREAD_MODE", str),
+        "min_threads": ("FASTDOWNLOADER_MIN_THREADS", int),
+        "max_threads": ("FASTDOWNLOADER_MAX_THREADS", int),
+        "chunk_size": ("FASTDOWNLOADER_CHUNK_SIZE", lambda v: parse_size(v, field_name="FASTDOWNLOADER_CHUNK_SIZE")),
+        "read_size": ("FASTDOWNLOADER_READ_SIZE", lambda v: parse_size(v, field_name="FASTDOWNLOADER_READ_SIZE")),
+        "max_segments": ("FASTDOWNLOADER_MAX_SEGMENTS", int),
+        "timeout_ms": ("FASTDOWNLOADER_TIMEOUT_MS", int),
+        "max_retries": ("FASTDOWNLOADER_MAX_RETRIES", int),
+        "retry_backoff": ("FASTDOWNLOADER_RETRY_BACKOFF", float),
+        "retry_backoff_max": ("FASTDOWNLOADER_RETRY_BACKOFF_MAX", float),
+        "retry_jitter": ("FASTDOWNLOADER_RETRY_JITTER", float),
+        "rate_limit": ("FASTDOWNLOADER_RATE_LIMIT", lambda v: parse_size(v, field_name="FASTDOWNLOADER_RATE_LIMIT")),
+        "hash_type": ("FASTDOWNLOADER_HASH_TYPE", str),
+        "expected_hash": ("FASTDOWNLOADER_EXPECTED_HASH", str),
+        "verify": ("FASTDOWNLOADER_VERIFY", parse_bool),
+        "resume": ("FASTDOWNLOADER_RESUME", parse_bool),
+        "delete_parts": ("FASTDOWNLOADER_DELETE_PARTS", parse_bool),
+        "keep_parts_on_error": ("FASTDOWNLOADER_KEEP_PARTS_ON_ERROR", parse_bool),
+        "overwrite": ("FASTDOWNLOADER_OVERWRITE", parse_bool),
+        "skip_existing": ("FASTDOWNLOADER_SKIP_EXISTING", parse_bool),
+        "state_flush_interval": ("FASTDOWNLOADER_STATE_FLUSH_INTERVAL", float),
+        "refresh_interval": ("FASTDOWNLOADER_REFRESH_INTERVAL", float),
+        "progress_interval": ("FASTDOWNLOADER_PROGRESS_INTERVAL", float),
+        "scale_interval": ("FASTDOWNLOADER_SCALE_INTERVAL", float),
+        "log_file": ("FASTDOWNLOADER_LOG_FILE", Path),
+        "log_level": ("FASTDOWNLOADER_LOG_LEVEL", str),
+        "log_console": ("FASTDOWNLOADER_LOG_CONSOLE", parse_bool),
+        "user_agent": ("FASTDOWNLOADER_USER_AGENT", str),
+        "proxy": ("FASTDOWNLOADER_PROXY", str),
+        "verify_tls": ("FASTDOWNLOADER_VERIFY_TLS", parse_bool),
     }
     result: dict[str, Any] = {}
     for field_name, (env_name, parser) in spec.items():
@@ -438,7 +438,7 @@ def platform_config_dir() -> Path:
     if os.name == "nt":
         base = os.environ.get("APPDATA")
         if base:
-            return Path(base) / "fastdl"
+            return Path(base) / "fastdownloader"
     if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "fastdl"
-    return Path.home() / ".config" / "fastdl"
+        return Path.home() / "Library" / "Application Support" / "fastdownloader"
+    return Path.home() / ".config" / "fastdownloader"

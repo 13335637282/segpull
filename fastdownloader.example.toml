@@ -1,7 +1,7 @@
-# Copy to fastdl.toml (project) or ~/.config/fastdl/config.toml.
+# Copy to fastdownloader.toml (project) or ~/.config/fastdownloader/config.toml.
 # Precedence: explicit arguments > environment variables > this file > defaults.
 
-[fastdl]
+[fastdownloader]
 # Destination default directory; a per-call dest wins.
 download_dir = "downloads"
 
@@ -48,11 +48,11 @@ state_flush_interval = 1.0
 # url_refresher=...; it cannot be expressed in TOML.
 
 # Logging.
-log_file = "logs/fastdl.log"
+log_file = "logs/fastdownloader.log"
 log_level = "INFO"
 log_console = true
 
 # Networking.
-# user_agent = "fastdl/0.1.0"
+# user_agent = "fastdownloader/0.1.0"
 # proxy = "http://127.0.0.1:7890"
 # verify_tls = true

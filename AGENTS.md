@@ -4,7 +4,7 @@
 
 ## 项目定位
 
-`fastdl` 是一个零运行时依赖的 Python 3.11+ HTTP 大文件下载库：
+`fastdownloader` 是一个零运行时依赖的 Python 3.11+ HTTP 大文件下载库：
 
 - Python 负责 HTTP 探测、Range 规划、断点状态、限速、校验、分片合并和 CLI。
 - 可选 C++17（CPython C API）后端负责线程创建和 worker 池调度。
@@ -16,18 +16,18 @@
 
 | 路径 | 职责 |
 | --- | --- |
-| `fastdl/downloader.py` | 单文件下载核心：探测、分段、worker、重试、刷新链接、合并、校验 |
-| `fastdl/manager.py` | 多文件并发下载，失败隔离，批量进度包装 |
-| `fastdl/config.py` | `DownloadConfig`、配置文件/环境变量/显式参数三层覆盖 |
-| `fastdl/net.py` | URL/文件名处理、HTTP 探测、请求头、Range 解析 |
-| `fastdl/state.py` | `.fastdl-state.json` 读写、`.part-N` 路径与清理 |
-| `fastdl/progress.py` | `ProgressInfo`、线程进度快照、控制台渲染 |
-| `fastdl/cli.py` | `fastdl` 命令行入口 |
-| `fastdl/_backend.py` | 原生/回退后端选择层 |
-| `fastdl/_native.pyi` | C++ 扩展的公开类型契约 |
-| `native/fastdl_native.cpp` | `Thread` 包装与 `run_parallel` 原生池 |
+| `fastdownloader/downloader.py` | 单文件下载核心：探测、分段、worker、重试、刷新链接、合并、校验 |
+| `fastdownloader/manager.py` | 多文件并发下载，失败隔离，批量进度包装 |
+| `fastdownloader/config.py` | `DownloadConfig`、配置文件/环境变量/显式参数三层覆盖 |
+| `fastdownloader/net.py` | URL/文件名处理、HTTP 探测、请求头、Range 解析 |
+| `fastdownloader/state.py` | `.fastdownloader-state.json` 读写、`.part-N` 路径与清理 |
+| `fastdownloader/progress.py` | `ProgressInfo`、线程进度快照、控制台渲染 |
+| `fastdownloader/cli.py` | `fastdownloader` 命令行入口 |
+| `fastdownloader/_backend.py` | 原生/回退后端选择层 |
+| `fastdownloader/_native.pyi` | C++ 扩展的公开类型契约 |
+| `native/fastdownloader_native.cpp` | `Thread` 包装与 `run_parallel` 原生池 |
 | `setup.py` | 可选扩展构建；失败时降级而不是让安装失败 |
-| `tests/test_fastdl.py` | 本地 HTTP 服务器端到端测试与 CLI 测试 |
+| `tests/test_fastdownloader.py` | 本地 HTTP 服务器端到端测试与 CLI 测试 |
 | `tests/test_units.py` | 纯单元测试（解析、配置、状态、进度、后端边界） |
 
 ## 常用命令
@@ -37,16 +37,16 @@
 & 'C:\Program Files\Python311\python.exe' -m unittest discover -s tests -v
 
 # 单个测试
-& 'C:\Program Files\Python311\python.exe' -m unittest tests.test_fastdl.TestCli.test_cli_batch_concurrency_stress -v
+& 'C:\Program Files\Python311\python.exe' -m unittest tests.test_fastdownloader.TestCli.test_cli_batch_concurrency_stress -v
 
 # 就地构建原生扩展（Windows + MinGW）
 & 'C:\Program Files\Python311\python.exe' setup.py build_ext --inplace --force
 
 # 检查导入的是哪个后端
-& 'C:\Program Files\Python311\python.exe' -c "import fastdl; print(fastdl.backend_name, fastdl.HAS_NATIVE, fastdl.backend_info())"
+& 'C:\Program Files\Python311\python.exe' -c "import fastdownloader; print(fastdownloader.backend_name, fastdownloader.HAS_NATIVE, fastdownloader.backend_info())"
 
 # CLI
-& 'C:\Program Files\Python311\python.exe' -m fastdl.cli --help
+& 'C:\Program Files\Python311\python.exe' -m fastdownloader.cli --help
 
 # 构建 wheel / 检查打包内容
 & 'C:\Program Files\Python311\python.exe' -m build
@@ -59,26 +59,26 @@
 ```powershell
 $disabled = Join-Path (Get-Location) 'native\_disabled'
 New-Item -ItemType Directory -Force -Path $disabled | Out-Null
-$pyds = Get-ChildItem fastdl\_native*.pyd
+$pyds = Get-ChildItem fastdownloader\_native*.pyd
 try {
     foreach ($p in $pyds) { Move-Item -Force $p.FullName (Join-Path $disabled $p.Name) }
     & 'C:\Program Files\Python311\python.exe' -m unittest discover -s tests
 } finally {
     foreach ($p in Get-ChildItem $disabled) {
-        Move-Item -Force $p.FullName (Join-Path (Get-Location) ('fastdl\' + $p.Name))
+        Move-Item -Force $p.FullName (Join-Path (Get-Location) ('fastdownloader\' + $p.Name))
     }
     Remove-Item -Force $disabled -ErrorAction SilentlyContinue
 }
 ```
 
-Linux/macOS 上对应地把 `fastdl/_native*.so` 移出后再测试。
+Linux/macOS 上对应地把 `fastdownloader/_native*.so` 移出后再测试。
 
 ## 原生后端约定
 
-修改 `native/fastdl_native.cpp` 时必须同步：
+修改 `native/fastdownloader_native.cpp` 时必须同步：
 
-1. 更新 `fastdl/_native.pyi` 的签名和文档字符串。
-2. 确认 `fastdl/_backend.py` 的纯 Python 路径提供相同语义。
+1. 更新 `fastdownloader/_native.pyi` 的签名和文档字符串。
+2. 确认 `fastdownloader/_backend.py` 的纯 Python 路径提供相同语义。
 3. 重新构建 `.pyd` / `.so`，分别跑原生和回退两套测试。
 4. 不要把 `.pyd`、`.so`、`build/` 提交到 git。
 
@@ -93,9 +93,9 @@ Linux/macOS 上对应地把 `fastdl/_native*.so` 移出后再测试。
 ## 下载语义不变量
 
 - 分片编号从 1 开始：`{filename}.part-1`、`{filename}.part-2`。
-- 状态文件：`{filename}.fastdl-state.json`，必须原子写入。
+- 状态文件：`{filename}.fastdownloader-state.json`，必须原子写入。
 - 默认分片目录：`dest.parent/.{filename}.parts/`。
-- 合并先写 `.{filename}.fastdl.tmp`，边合并边哈希，用 `os.replace` 原子替换目标。
+- 合并先写 `.{filename}.fastdownloader.tmp`，边合并边哈希，用 `os.replace` 原子替换目标。
 - 成功后默认清理分片和状态；失败默认保留分片以便续传。
 - 校验失败不得留下完整目标文件，也不得保留声称“完成”的状态。
 - 不支持 Range 或分段失败时回退到单流；不能把多个分片写入同一偏移。
@@ -115,14 +115,14 @@ Linux/macOS 上对应地把 `fastdl/_native*.so` 移出后再测试。
 
 - 所有函数参数、返回值和模块级变量都要类型注解；公开 API 必须有 docstring。
 - 使用 `from __future__ import annotations`。
-- 异常继承 `FastDLError`，可重试错误要明确标记。
-- 日志使用 `fastdl.logging_utils.get_logger(__name__)`，不要 `print` 调试输出。
+- 异常继承 `FastDownloaderError`，可重试错误要明确标记。
+- 日志使用 `fastdownloader.logging_utils.get_logger(__name__)`，不要 `print` 调试输出。
 - 不修改用户的 `sys.path`、全局日志配置或环境变量。
 - 跨平台路径一律用 `pathlib.Path`；Windows 文件名做保留名和非法字符清理。
 
 ## 提交前检查
 
-1. `python -m compileall -q fastdl tests`。
+1. `python -m compileall -q fastdownloader tests`。
 2. 原生后端完整测试通过。
 3. 隐藏 `.pyd`/`.so` 后回退测试通过。
 4. `git status` 不包含构建产物、日志、缓存、`.idea/`。

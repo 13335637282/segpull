@@ -1,4 +1,4 @@
-"""Command line interface for fastdl."""
+"""Command line interface for fastdownloader."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from . import __version__
 from ._backend import Thread as WorkerThread
 from .config import DownloadConfig
 from .downloader import Downloader
-from .errors import FastDLError
+from .errors import FastDownloaderError
 from .manager import DownloadManager
 from .progress import ConsoleProgress, ProgressInfo, format_bytes, format_eta
 from .result import DownloadResult
@@ -111,9 +111,9 @@ class _ThreadProgressMonitor:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """Build the argparse parser for the ``fastdl`` command."""
+    """Build the argparse parser for the ``fastdownloader`` command."""
     parser = argparse.ArgumentParser(
-        prog="fastdl",
+        prog="fastdownloader",
         description="Multi-threaded HTTP downloads with resume, checksums and rate limiting.",
     )
     parser.add_argument("urls", nargs="+", help="one or more URLs")
@@ -147,7 +147,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--log-level", help="DEBUG, INFO, WARNING, ERROR (default INFO)")
     parser.add_argument("--json", action="store_true", help="print machine-readable results")
     parser.add_argument("-q", "--quiet", action="store_true", help="disable progress output")
-    parser.add_argument("--version", action="version", version=f"fastdl {__version__}")
+    parser.add_argument("--version", action="version", version=f"fastdownloader {__version__}")
     return parser
 
 
@@ -205,7 +205,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.download_dir is not None and args.output is None:
             # An explicit -d must win over a persisted dest in the config file.
             config = config.copy(dest=None)
-    except FastDLError as exc:
+    except FastDownloaderError as exc:
         parser.error(str(exc))
         return 2
 
@@ -223,7 +223,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 monitor = _ThreadProgressMonitor(downloader)
                 monitor_thread = WorkerThread(
                     target=lambda: monitor.run(monitor_stop),
-                    name="fastdl-thread-progress",
+                    name="fastdownloader-thread-progress",
                     daemon=True,
                 )
                 monitor_thread.start()
@@ -240,10 +240,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             results = manager.download_all(args.urls, dest=args.output, progress=progress)
     except KeyboardInterrupt:
         cancel.set()
-        print("\nfastdl: cancelled", file=sys.stderr)
+        print("\nfastdownloader: cancelled", file=sys.stderr)
         return 130
-    except FastDLError as exc:
-        print(f"fastdl: {exc}", file=sys.stderr)
+    except FastDownloaderError as exc:
+        print(f"fastdownloader: {exc}", file=sys.stderr)
         return 1
 
     if args.json:

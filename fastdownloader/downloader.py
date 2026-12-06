@@ -25,7 +25,7 @@ from .errors import (
     ChecksumMismatchError,
     DownloadCancelled,
     DownloadFailedError,
-    FastDLError,
+    FastDownloaderError,
     IncompleteDownloadError,
     ProbeError,
     RangeNotSupported,
@@ -188,7 +188,7 @@ class _Task:
             self._status = "cancelled" if isinstance(error, DownloadCancelled) else "error"
             self._emit(force=True, error=error)
             self.log.error("Download failed: %s (%s)", self.url, error)
-            if isinstance(error, DownloadCancelled) or isinstance(error, FastDLError):
+            if isinstance(error, DownloadCancelled) or isinstance(error, FastDownloaderError):
                 raise error from None
             raise error from exc
 
@@ -307,7 +307,7 @@ class _Task:
         self._total_size = info.size
         self.dest = resolve_dest(self.cfg.dest, self.cfg, self.filename)
         self.filename = self.dest.name
-        self._tmp_path = self.dest.parent / f".{self.dest.name}.fastdl.tmp"
+        self._tmp_path = self.dest.parent / f".{self.dest.name}.fastdownloader.tmp"
         self.log.info(
             "Source: %s | size=%s | ranges=%s | filename=%s",
             info.final_url,
@@ -338,7 +338,7 @@ class _Task:
             self._part_dir_is_default = True
         self._part_dir.mkdir(parents=True, exist_ok=True)
         if not self._part_dir.is_dir():
-            raise FastDLError(f"part_dir is not a directory: {self._part_dir}")
+            raise FastDownloaderError(f"part_dir is not a directory: {self._part_dir}")
         self._state_file = state_path(self._part_dir, self.filename)
 
         self._segments = self._plan_segments()
@@ -531,7 +531,7 @@ class _Task:
             try:
                 requested = int(self.cfg.thread_rule(context))  # type: ignore[misc]
             except Exception as exc:  # noqa: BLE001
-                raise FastDLError(f"custom thread_rule failed: {exc}") from exc
+                raise FastDownloaderError(f"custom thread_rule failed: {exc}") from exc
             target = requested
         requested = max(1, min(int(requested), self.cfg.max_threads, available))
         target = max(requested, min(int(target), self.cfg.max_threads, available))
@@ -628,7 +628,7 @@ class _Task:
                 return
             self._active += 1
             self._max_active = max(self._max_active, self._active)
-        worker_name = f"fastdl-{self.filename[:20]}-{len(self._workers)}"
+        worker_name = f"fastdownloader-{self.filename[:20]}-{len(self._workers)}"
         thread = WorkerThread(
             target=lambda: self._worker_main(worker_name),
             name=worker_name,
@@ -771,7 +771,7 @@ class _Task:
             with response:
                 status = getattr(response, "status", None)
                 if status != 200:
-                    raise FastDLError(f"expected HTTP 200, got {status}")
+                    raise FastDownloaderError(f"expected HTTP 200, got {status}")
                 self._stream_body(response, segment, path, 0, None)
             return
 
@@ -801,7 +801,7 @@ class _Task:
                     f"server ignored Range for segment {segment.index}; falling back"
                 )
             if status != 206:
-                raise FastDLError(f"unexpected HTTP status {status} for range request")
+                raise FastDownloaderError(f"unexpected HTTP status {status} for range request")
             content_range = parse_content_range(response.headers.get("Content-Range"))
             if content_range is None:
                 raise IncompleteDownloadError("missing or malformed Content-Range header")
@@ -1287,7 +1287,7 @@ class _Task:
 
     def _finalize_error(self, exc: BaseException) -> BaseException:
         """Wrap a failure, keep or discard parts, and return the surfaced error."""
-        if isinstance(exc, FastDLError):
+        if isinstance(exc, FastDownloaderError):
             error: BaseException = exc
         else:
             error = DownloadFailedError(f"{self.url}: {exc}", url=self.url, cause=exc)
@@ -1338,7 +1338,7 @@ class _Task:
             return False
         if isinstance(exc, (http.client.IncompleteRead, ConnectionError, TimeoutError, urllib.error.URLError)):
             return True
-        return isinstance(exc, (OSError, FastDLError))
+        return isinstance(exc, (OSError, FastDownloaderError))
 
     def _backoff_delay(self, attempt: int) -> float:
         """Return the jittered exponential backoff for an attempt number."""
@@ -1354,7 +1354,7 @@ class Downloader:
 
     Examples
     --------
-    >>> from fastdl import Downloader
+    >>> from fastdownloader import Downloader
     >>> downloader = Downloader()
     >>> result = downloader.download("https://example.com/file.bin", threads=8)
     """
@@ -1434,7 +1434,7 @@ class Downloader:
         return ThreadProgressSnapshot()
 
     def download_many(self, urls: list[str], **kwargs: Any) -> list[DownloadResult]:
-        """Convenience wrapper around :class:`fastdl.manager.DownloadManager`."""
+        """Convenience wrapper around :class:`fastdownloader.manager.DownloadManager`."""
 
         from .manager import DownloadManager
 

@@ -1,8 +1,8 @@
-"""Optional build of the fastdl C++ worker kernel.
+"""Optional build of the fastdownloader C++ worker kernel.
 
 The extension is *optional*: this command deliberately turns compiler and
-linker failures into warnings so ``pip install fastdl`` still installs the
-pure-Python fallback on machines without a C++ toolchain.
+linker failures into warnings so ``pip install fastdownloader`` still
+installs the pure-Python fallback on machines without a C++ toolchain.
 """
 
 from __future__ import annotations
@@ -62,12 +62,12 @@ class OptionalBuildExt(build_ext):
     @staticmethod
     def _warn(exc: BaseException) -> None:
         print(
-            "warning: optional fastdl C++ extension was not built "
+            "warning: optional fastdownloader C++ extension was not built "
             f"({type(exc).__name__}: {exc}).",
             file=sys.stderr,
         )
         print(
-            "warning: fastdl will use the pure-Python thread backend instead.",
+            "warning: fastdownloader will use the pure-Python thread backend instead.",
             file=sys.stderr,
         )
 
@@ -75,8 +75,8 @@ class OptionalBuildExt(build_ext):
 setup(
     ext_modules=[
         Extension(
-            "fastdl._native",
-            sources=["native/fastdl_native.cpp"],
+            "fastdownloader._native",
+            sources=["native/fastdownloader_native.cpp"],
             language="c++",
             extra_compile_args=["-std=c++17", "-O2"],
         )

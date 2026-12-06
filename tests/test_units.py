@@ -8,11 +8,11 @@ import threading
 import unittest
 from pathlib import Path
 
-from fastdl import DownloadConfig, parse_size
-from fastdl._backend import Thread as BackendThread
-from fastdl._backend import run_parallel
-from fastdl.errors import ConfigError
-from fastdl.net import (
+from fastdownloader import DownloadConfig, parse_size
+from fastdownloader._backend import Thread as BackendThread
+from fastdownloader._backend import run_parallel
+from fastdownloader.errors import ConfigError
+from fastdownloader.net import (
     build_headers,
     filename_from_headers,
     filename_from_url,
@@ -22,7 +22,7 @@ from fastdl.net import (
     resolve_dest,
     sanitize_filename,
 )
-from fastdl.progress import (
+from fastdownloader.progress import (
     ConsoleProgress,
     ProgressInfo,
     ThreadProgress,
@@ -31,7 +31,7 @@ from fastdl.progress import (
     format_eta,
     format_speed,
 )
-from fastdl.state import (
+from fastdownloader.state import (
     build_state,
     load_state,
     part_path,
@@ -195,7 +195,7 @@ class TestProgressHelpers(unittest.TestCase):
     def test_thread_snapshot_serialisation(self) -> None:
         thread = ThreadProgress(
             thread_id=1,
-            name="fastdl-w0",
+            name="fastdownloader-w0",
             status="downloading",
             segment=0,
             start=0,
@@ -215,7 +215,7 @@ class TestProgressHelpers(unittest.TestCase):
         self.assertEqual(snapshot.percent, 50.0)
         self.assertEqual(snapshot.active_threads, 1)
         payload = snapshot.as_dict()
-        self.assertEqual(payload["threads"][0]["name"], "fastdl-w0")
+        self.assertEqual(payload["threads"][0]["name"], "fastdownloader-w0")
         self.assertEqual(payload["percent"], 50.0)
         self.assertFalse(ThreadProgressSnapshot(status="completed").active)
         self.assertFalse(ThreadProgressSnapshot(status="error").active)

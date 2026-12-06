@@ -1,4 +1,4 @@
-/* fastdl native worker kernel.
+/* fastdownloader native worker kernel.
  *
  * The extension is deliberately small: it owns thread creation and worker
  * scheduling, while every Python callback still runs through the CPython
@@ -99,7 +99,7 @@ int thread_init(ThreadObject *self, PyObject *args, PyObject *kwargs) {
     }
 
     auto state = std::make_shared<ThreadState>();
-    state->name = name != nullptr ? name : "fastdl-native";
+    state->name = name != nullptr ? name : "fastdownloader-native";
     state->ident = 0;
     Py_INCREF(target);
     state->target = target;
@@ -265,7 +265,7 @@ PyMethodDef thread_methods[] = {
 };
 
 PyTypeObject ThreadType = {
-    PyVarObject_HEAD_INIT(nullptr, 0) "fastdl._native.Thread", /* tp_name */
+    PyVarObject_HEAD_INIT(nullptr, 0) "fastdownloader._native.Thread", /* tp_name */
     sizeof(ThreadObject),                                       /* tp_basicsize */
     0,                                                          /* tp_itemsize */
     reinterpret_cast<destructor>(thread_dealloc),               /* tp_dealloc */
@@ -451,7 +451,7 @@ PyMethodDef module_methods[] = {
 PyModuleDef module_def = {
     PyModuleDef_HEAD_INIT,
     "_native",
-    "C++ worker kernel for fastdl (optional acceleration backend).",
+    "C++ worker kernel for fastdownloader (optional acceleration backend).",
     -1,
     module_methods,
     nullptr,

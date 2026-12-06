@@ -1,24 +1,24 @@
 """Thread backend selection: native C++ kernel when available, Python otherwise.
 
-The native extension is optional.  ``pip install fastdl`` still succeeds when a
-C++ compiler is missing; in that case :data:`HAS_NATIVE` is ``False`` and the
-pure-Python ``threading``/``ThreadPoolExecutor`` implementation is used.
+The native extension is optional.  ``pip install fastdownloader`` still succeeds
+when a C++ compiler is missing; in that case :data:`HAS_NATIVE` is ``False`` and
+the pure-Python ``threading``/``ThreadPoolExecutor`` implementation is used.
 """
 
 from __future__ import annotations
 
+import importlib
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Sequence, TypeAlias
-
-import threading
 
 Worker: TypeAlias = Callable[[], Any]
 Tasks: TypeAlias = Sequence[Worker]
 
 try:  # pragma: no cover - the branch depends on the build machine
-    from . import _native as _native_module
+    _native_module: Any = importlib.import_module(f"{__package__}._native")
 except Exception as exc:  # noqa: BLE001 - any import/load error means fallback
-    _native_module: Any = None
+    _native_module = None
     backend_error: str | None = f"{type(exc).__name__}: {exc}"
 else:
     backend_error: str | None = None
