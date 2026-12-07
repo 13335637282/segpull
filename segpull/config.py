@@ -148,7 +148,7 @@ class DownloadConfig:
     rate_limit: Optional[int] = None
     """Bytes per second shared by this file's workers. ``None``/``0`` = unlimited."""
     headers: Dict[str, str] = field(default_factory=dict)
-    user_agent: str = "segpull/0.2.0"
+    user_agent: str = "segpull/0.2.1"
     proxy: Optional[str] = None
     verify_tls: bool = True
     url_refresher: Optional[Callable[[str], str]] = None

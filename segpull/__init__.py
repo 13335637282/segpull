@@ -43,7 +43,7 @@ from .progress import (
 )
 from .result import DownloadResult
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 
 
 def download(

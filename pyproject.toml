@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "segpull"
-version = "0.2.0"
+version = "0.2.1"
 description = "A dependency-free, multi-threaded HTTP downloader with resume, checksum verification, rate limiting and batch support."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -22,6 +22,10 @@ classifiers = [
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
 
+[project.urls]
+Homepage = "https://github.com/13335637282/fastdownloader"
+Repository = "https://github.com/13335637282/fastdownloader"
+Issues = "https://github.com/13335637282/fastdownloader/issues"
 [project.optional-dependencies]
 dev = ["pytest>=7"]
 

@@ -477,7 +477,7 @@ PyMODINIT_FUNC PyInit__native(void) {
         return nullptr;
     }
     if (PyModule_AddStringConstant(module, "backend", "cpp") < 0 ||
-        PyModule_AddStringConstant(module, "__version__", "0.2.0") < 0) {
+        PyModule_AddStringConstant(module, "__version__", "0.2.1") < 0) {
         Py_DECREF(module);
         return nullptr;
     }
