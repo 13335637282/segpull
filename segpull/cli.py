@@ -159,7 +159,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--chunk-size", help="segment size, e.g. 4M or 512KiB")
     parser.add_argument("--max-segments", type=int, help="cap on the number of segments")
     parser.add_argument("--timeout-ms", type=int, help="socket timeout in milliseconds (default 3000)")
-    parser.add_argument("--retries", dest="max_retries", type=int, help="retries per request (default 5)")
+    parser.add_argument("--retries", dest="max_retries", type=int, help="absolute retry cap per segment; 0 = unlimited (default 5)")
+    parser.add_argument(
+        "--retries-per-minute",
+        dest="retry_limit_per_minute",
+        type=int,
+        help="retries allowed per segment in any 60s window; 0 = unlimited (default 30)",
+    )
     parser.add_argument("--rate-limit", help="shared bytes/second limit per file, e.g. 2M")
     parser.add_argument("--hash", dest="hash_type", help="checksum algorithm (default sha256)")
     parser.add_argument("--expected-hash", help="expected checksum (optionally sha256:...)")
@@ -196,6 +202,7 @@ def _overrides(args: argparse.Namespace) -> dict[str, Any]:
         "max_segments": args.max_segments,
         "timeout_ms": args.timeout_ms,
         "max_retries": args.max_retries,
+        "retry_limit_per_minute": args.retry_limit_per_minute,
         "rate_limit": args.rate_limit,
         "hash_type": args.hash_type,
         "expected_hash": args.expected_hash,

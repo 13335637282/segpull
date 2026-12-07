@@ -109,6 +109,71 @@ print(result.path, result.size, result.elapsed, result.checksum)
 
 失败时默认抛出 `SegpullError` 子类；批量模式默认把失败保存在结果里。旧名 `FastDLError` 仍作为同一基类的兼容别名导出。
 
+## 案例：自动安装 Stockfish
+
+下面这段来自一个真实的 Stockfish 启动器：程序启动时先找本地引擎，找不到就下载官方压缩包、校验/断点续传、解压并返回可执行文件。完整脚本约 250 行，这里只保留与 `segpull` 相关的部分。
+
+```python
+from pathlib import Path
+from rich.progress import (
+    BarColumn, DownloadColumn, Progress, TaskProgressColumn,
+    TextColumn, TimeRemainingColumn, TransferSpeedColumn,
+)
+from segpull import DownloadConfig, ProgressInfo, download
+
+URL = (
+    "https://github.com/official-stockfish/Stockfish/releases/download/"
+    "sf_18/stockfish-windows-x86-64-avx2.zip"
+)
+target = Path("engines")
+archive = target / "stockfish_download.zip"
+
+config = DownloadConfig(
+    threads=8,
+    verify_tls=True,       # 默认开启证书校验
+    resume=True,           # 断点续传
+    delete_parts=True,     # 合并成功后删除 .part-N
+    timeout_ms=60_000,     # 慢网络下不要太激进
+    max_retries=0,          # 不限总次数，交给每分钟上限控制
+    retry_limit_per_minute=30,
+    retry_backoff=1.0,
+    retry_backoff_max=30.0,
+    log_console=False,     # 交给 rich 显示进度
+)
+
+with Progress(
+    TextColumn("{task.description}"), BarColumn(), TaskProgressColumn(),
+    DownloadColumn(), TransferSpeedColumn(), TimeRemainingColumn(),
+) as progress:
+    task = progress.add_task("stockfish", total=None)
+
+    def on_progress(info: ProgressInfo) -> None:
+        progress.update(
+            task,
+            completed=info.downloaded,
+            total=info.total or None,
+            description=info.filename or "stockfish",
+        )
+
+    result = download(URL, archive, config=config, progress=on_progress)
+    progress.update(task, total=result.size, completed=result.size)
+
+# 解压时拒绝 ../ 路径穿越；示例中只接受 .zip/.tar
+safe_extract(archive, target)
+exe = find_stockfish_binary(target)
+archive.unlink(missing_ok=True)
+print("Stockfish ready:", exe)
+```
+
+这个案例覆盖了几个实际集成点：
+
+- **先探测再下载**：`download()` 会先发 HEAD/`Range: bytes=0-0`，得到文件大小和是否支持分段；不支持 Range 时自动回退单流。
+- **分片落盘**：分片写到 `engines/.stockfish_download.zip.parts/stockfish_download.zip.part-1`、`.part-2`……不会把 77 MB 全部读进内存；中断后重跑会从已有分片续传。
+- **进度与日志分离**：`log_console=False` 避免日志和 rich 进度条互相覆盖；回调里只做 UI 更新。
+- **慢网络参数**：默认 `timeout_ms=3000` 适合正常网络；这个案例把单次读超时放宽到 60 秒，并取消绝对重试次数上限，改用 `retry_limit_per_minute=30` 的滑动窗口限速，长时间慢速下载不会因为“总重试次数用完”而失败。
+- **安全解压**：不要直接 `extractall()` 下载来的压缩包；案例会检查每个成员解析后的路径是否仍在目标目录内，并拒绝 tar 软链接。
+- **旧 Python 的 TLS 兼容**：Python 3.11.0 自带的 OpenSSL 对 GitHub 新证书链可能报 `Missing Subject Key Identifier`。案例先用 `verify_tls=True`，只在确认是证书链兼容问题后显式降级并打印警告；生产环境应优先升级 Python，而不是长期关闭校验。
+
 ## 批量并发下载
 
 ```python
@@ -185,8 +250,10 @@ download(url, thread_mode="custom", thread_rule=rule)
 ## 超时、重试与过期链接
 
 - `timeout_ms`：连接/读取超时，默认 **3000 ms**。分片读取超时后自动重试，并从已落盘的字节处续传。
-- `max_retries`：默认 5。
-- `retry_backoff` / `retry_backoff_max` / `retry_jitter`：指数退避，默认 0.5s 起、上限 30s、20% 抖动。
+- `max_retries`：单个分片的**绝对总重试上限**，默认 5；设为 `0` 表示不限总次数。
+- `retry_limit_per_minute`：**滑动 60 秒窗口**内的单分片重试上限，默认 30；设为 `0` 表示不限速率。大文件 + 不稳定网络建议把 `max_retries=0`，用每分钟上限控制，避免“重试几次就彻底失败”：
+  `DownloadConfig(max_retries=0, retry_limit_per_minute=30, timeout_ms=60_000)`。
+- 每次重试会检查时间窗口；窗口内超限抛 `RetryLimitExceeded`，不会无限刷请求。`retry_backoff` / `retry_backoff_max` / `retry_jitter` 负责指数退避，默认 0.5s 起、上限 30s、20% 抖动。
 - 429/5xx、超时、连接重置等可重试错误会自动重试。
 - 401/403/410 视为签名链接可能过期；配置 `url_refresher` 后，会先刷新 URL 再重新探测并续传：
 
@@ -373,6 +440,7 @@ chunk_size = "4M"
 max_segments = 2048
 timeout_ms = 3000
 max_retries = 5
+retry_limit_per_minute = 30
 retry_backoff = 0.5
 retry_backoff_max = 30
 retry_jitter = 0.2
@@ -406,7 +474,8 @@ cfg = DownloadConfig.load(threads=16, rate_limit=None)  # 再覆盖
 | `SEGPULL_READ_SIZE` | 单次读取大小 |
 | `SEGPULL_MAX_SEGMENTS` | 分片数上限 |
 | `SEGPULL_TIMEOUT_MS` | 超时毫秒 |
-| `SEGPULL_MAX_RETRIES` | 重试次数 |
+| `SEGPULL_MAX_RETRIES` | 重试绝对上限（0=不限） |
+| `SEGPULL_RETRY_LIMIT_PER_MINUTE` | 每分钟重试上限（0=不限） |
 | `SEGPULL_RETRY_BACKOFF` / `SEGPULL_RETRY_BACKOFF_MAX` / `SEGPULL_RETRY_JITTER` | 退避 |
 | `SEGPULL_RATE_LIMIT` | 限速（字节/秒） |
 | `SEGPULL_HASH_TYPE` / `SEGPULL_EXPECTED_HASH` | 校验 |
@@ -474,10 +543,10 @@ python -m unittest discover -s tests -v
 
 测试不依赖 pytest，使用本地 `ThreadingHTTPServer`，覆盖多线程、Range 回退、重定向、校验失败、断点续传、超时重试、过期链接刷新、限速、动态线程、批量隔离、CLI、原生/回退后端等场景。
 
-当前共 **61 个测试**：
+当前共 **70 个测试**：
 
 - `tests/test_segpull.py`：端到端下载、批量并发、CLI 和原生后端测试。
-- `tests/test_units.py`：文件名/头解析、配置校验、状态读写、进度格式化和后端边界测试。
+- `tests/test_units.py`：文件名/头解析、配置校验、每分钟重试窗口、状态读写、进度格式化和后端边界测试。
 
 并发压力覆盖：
 
@@ -490,8 +559,8 @@ python -m unittest discover -s tests -v
 原生后端与纯 Python 回退必须都验证：
 
 ```text
-原生：Ran 61 tests ... OK
-回退：Ran 61 tests ... OK (skipped=2)
+原生：Ran 70 tests ... OK
+回退：Ran 68 tests ... OK (skipped=2)
 ```
 
 Windows 下临时移走 `.pyd`、验证后再移回的命令见 [AGENTS.md](AGENTS.md#强制验证纯-python-回退)。

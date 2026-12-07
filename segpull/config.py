@@ -28,6 +28,7 @@ DEFAULT_TIMEOUT_MS: int = 3000
 DEFAULT_CHUNK_SIZE: int = 4 * 1024 * 1024
 DEFAULT_THREADS: int = 8
 DEFAULT_MAX_RETRIES: int = 5
+DEFAULT_RETRY_LIMIT_PER_MINUTE: int = 30
 DEFAULT_MAX_SEGMENTS: int = 2048
 DEFAULT_READ_SIZE: int = 64 * 1024
 DEFAULT_PROGRESS_INTERVAL: float = 0.1
@@ -167,6 +168,8 @@ class DownloadConfig:
     # Network ------------------------------------------------------------------
     timeout_ms: int = DEFAULT_TIMEOUT_MS
     max_retries: int = DEFAULT_MAX_RETRIES
+    retry_limit_per_minute: int = DEFAULT_RETRY_LIMIT_PER_MINUTE
+    """Retries allowed per segment in any 60-second window. ``0`` disables the window."""
     retry_backoff: float = 0.5
     retry_backoff_max: float = 30.0
     retry_jitter: float = 0.2
@@ -269,6 +272,9 @@ class DownloadConfig:
             raise ConfigError("reassign_at must be between 0 and 1")
         if self.max_retries < 0:
             raise ConfigError("max_retries must be >= 0")
+        self.retry_limit_per_minute = int(self.retry_limit_per_minute)
+        if self.retry_limit_per_minute < 0:
+            raise ConfigError("retry_limit_per_minute must be >= 0")
         for name in ("retry_backoff", "retry_backoff_max", "progress_interval", "scale_interval",
                      "state_flush_interval", "refresh_interval"):
             value = getattr(self, name)
@@ -485,6 +491,7 @@ def _env_overrides() -> dict[str, Any]:
         "refresh_timeout_ms": ("SEGPULL_REFRESH_TIMEOUT_MS", int),
         "reassign_at": ("SEGPULL_REASSIGN_AT", float),
         "max_retries": ("SEGPULL_MAX_RETRIES", int),
+        "retry_limit_per_minute": ("SEGPULL_RETRY_LIMIT_PER_MINUTE", int),
         "retry_backoff": ("SEGPULL_RETRY_BACKOFF", float),
         "retry_backoff_max": ("SEGPULL_RETRY_BACKOFF_MAX", float),
         "retry_jitter": ("SEGPULL_RETRY_JITTER", float),

@@ -61,6 +61,7 @@ from .state import (
 _READ_CHUNK: int = 256 * 1024
 _MERGE_CHUNK: int = 1024 * 1024
 _FATAL_ERRNOS: set[int] = {errno.ENOSPC, errno.EDQUOT, errno.EROFS, errno.EACCES, errno.EPERM}
+_RETRY_WINDOW_SECONDS: float = 60.0
 
 
 @dataclass
@@ -169,6 +170,7 @@ class _Task:
         self._started = time.monotonic()
         self._status = "starting"
         self._retries = 0
+        self._retry_times: dict[int, deque[float]] = {}
         self._samples: deque[_Sample] = deque()
         self._speed = 0.0
         self._last_emit = 0.0
@@ -931,13 +933,14 @@ class _Task:
                 self._retries += 1
                 segment.retries += 1
                 segment.status = "retrying"
-                if attempt > self.cfg.max_retries:
+                if self.cfg.max_retries and attempt > self.cfg.max_retries:
                     raise RetryLimitExceeded(
                         f"segment {segment.index} failed after {attempt} attempts: {exc}",
                         url=self.url,
                         attempts=attempt,
                         cause=exc,
                     ) from exc
+                self._check_retry_rate(segment)
                 delay = self._backoff_delay(attempt)
                 self._status = "retrying"
                 if slot is not None:
@@ -1659,6 +1662,33 @@ class _Task:
         if isinstance(exc, (http.client.IncompleteRead, ConnectionError, TimeoutError, urllib.error.URLError)):
             return True
         return isinstance(exc, (OSError, SegpullError))
+
+    def _check_retry_rate(self, segment: Segment) -> None:
+        """
+        Enforce the per-segment retry budget in a rolling one-minute window.
+
+        Args:
+            segment (Segment): 正在重试的分片。English: segment being retried.
+
+        Raises:
+            RetryLimitExceeded: 一分钟窗口内的重试次数超过配置上限时抛出。
+                English: raised when the configured retries-per-minute is exceeded.
+        """
+        limit = self.cfg.retry_limit_per_minute
+        if limit <= 0:
+            return
+        now = time.monotonic()
+        history = self._retry_times.setdefault(segment.index, deque())
+        cutoff = now - _RETRY_WINDOW_SECONDS
+        while history and history[0] <= cutoff:
+            history.popleft()
+        if len(history) >= limit:
+            raise RetryLimitExceeded(
+                f"segment {segment.index} exceeded {limit} retries per minute",
+                url=self.url,
+                attempts=segment.retries,
+            )
+        history.append(now)
 
     def _backoff_delay(self, attempt: int) -> float:
         """

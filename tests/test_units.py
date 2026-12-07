@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from segpull import (
     DownloadConfig,
@@ -18,7 +20,8 @@ from segpull import (
 )
 from segpull._backend import Thread as BackendThread
 from segpull._backend import run_parallel
-from segpull.errors import ConfigError
+from segpull.downloader import Segment, _Task
+from segpull.errors import ConfigError, RetryLimitExceeded
 from segpull.net import (
     build_headers,
     filename_from_headers,
@@ -118,6 +121,7 @@ class TestConfigValidation(unittest.TestCase):
             {"retry_jitter": 1.5},
             {"timeout_ms": 0},
             {"max_retries": -1},
+            {"retry_limit_per_minute": -1},
             {"headers": {"range": "bytes=0-1"}},
             {"expected_hash": "sha1:abcd", "hash_type": "sha256"},
         ]
@@ -131,6 +135,26 @@ class TestConfigValidation(unittest.TestCase):
             DownloadConfig(thread_mode="custom")
         config = DownloadConfig(thread_mode="custom", thread_rule=lambda ctx: 2)
         self.assertEqual(config.thread_rule(None), 2)
+
+    def test_retry_limit_per_minute_default_and_env(self) -> None:
+        self.assertEqual(DownloadConfig().retry_limit_per_minute, 30)
+        self.assertEqual(DownloadConfig(retry_limit_per_minute=0).retry_limit_per_minute, 0)
+        with patch.dict(os.environ, {"SEGPULL_RETRY_LIMIT_PER_MINUTE": "7"}, clear=False):
+            self.assertEqual(DownloadConfig.load(env=True).retry_limit_per_minute, 7)
+
+    def test_retry_rate_window_enforced(self) -> None:
+        task = _Task("https://example.com/file", DownloadConfig(retry_limit_per_minute=2))
+        segment = Segment(index=1, start=0, end=10)
+        task._check_retry_rate(segment)
+        task._check_retry_rate(segment)
+        with self.assertRaises(RetryLimitExceeded):
+            task._check_retry_rate(segment)
+
+    def test_retry_rate_zero_disables_window(self) -> None:
+        task = _Task("https://example.com/file", DownloadConfig(retry_limit_per_minute=0))
+        segment = Segment(index=1, start=0, end=10)
+        for _ in range(5):
+            task._check_retry_rate(segment)
 
     def test_rate_limit_zero_disables_limit(self) -> None:
         self.assertIsNone(DownloadConfig(rate_limit=0).rate_limit)
