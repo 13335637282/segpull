@@ -29,6 +29,8 @@ from segpull._backend import Thread as BackendThread
 from segpull._backend import run_parallel
 from segpull.downloader import Segment, _Task
 from segpull.errors import ConfigError, RetryLimitExceeded
+from segpull.manager import DownloadManager
+from segpull.result import DownloadResult
 from segpull.net import (
     build_headers,
     filename_from_headers,
@@ -167,6 +169,30 @@ class TestConfigValidation(unittest.TestCase):
         self.assertIsNone(DownloadConfig(rate_limit=0).rate_limit)
         self.assertIsNone(DownloadConfig(rate_limit="0").rate_limit)
 
+    def test_low_speed_config_and_env(self) -> None:
+        config = DownloadConfig(low_speed_limit="10K", low_speed_time=0.25)
+        self.assertEqual(config.low_speed_limit, 10 * 1024)
+        self.assertEqual(config.low_speed_time, 0.25)
+        self.assertEqual(DownloadConfig().low_speed_limit, 0)
+        with patch.dict(os.environ, {"SEGPULL_LOW_SPEED_LIMIT": "2M", "SEGPULL_LOW_SPEED_TIME": "3"}, clear=False):
+            loaded = DownloadConfig.load(env=True)
+        self.assertEqual(loaded.low_speed_limit, 2 * 1024 * 1024)
+        self.assertEqual(loaded.low_speed_time, 3.0)
+        with self.assertRaises(ConfigError):
+            DownloadConfig(low_speed_limit=-1)
+        with self.assertRaises(ConfigError):
+            DownloadConfig(low_speed_time=0)
+
+    def test_custom_rate_limiter_must_be_shared_object(self) -> None:
+        class DummyLimiter:
+            def wait(self, amount: int) -> None:
+                pass
+
+        limiter = DummyLimiter()
+        self.assertIs(DownloadConfig(rate_limiter=limiter).rate_limiter, limiter)
+        with self.assertRaises(ConfigError):
+            DownloadConfig(rate_limiter=object())
+
     def test_parse_size_rejects_negative_and_unknown_units(self) -> None:
         for value in ("-1M", "12XB", ""):
             with self.subTest(value=value):
@@ -180,6 +206,29 @@ class TestConfigValidation(unittest.TestCase):
                     DownloadConfig(rate_limit=value)
                 self.assertEqual(caught.exception.code, ErrorCode.INVALID_RATE_LIMIT)
                 self.assertTrue(caught.exception.hint)
+
+
+class TestBatchRateLimit(unittest.TestCase):
+    def test_manager_shares_one_limiter_across_files(self) -> None:
+        seen: list[object] = []
+
+        class FakeTask:
+            def __init__(self, url: str, config: DownloadConfig) -> None:
+                self.url = url
+                self.config = config
+                seen.append(config.rate_limiter)
+
+            def run(self) -> DownloadResult:
+                return DownloadResult(url=self.url, path=Path("fake.bin"), size=1, elapsed=0.0)
+
+        with tempfile.TemporaryDirectory() as tmp, patch("segpull.manager._Task", FakeTask):
+            manager = DownloadManager(DownloadConfig(rate_limit="1M"), concurrency=2)
+            results = manager.download_all(["https://example.com/a", "https://example.com/b"], dest=tmp)
+
+        self.assertEqual(len(results), 2)
+        self.assertTrue(all(result.success for result in results))
+        self.assertIsNotNone(seen[0])
+        self.assertIs(seen[0], seen[1])
 
 
 class TestErrorCodes(unittest.TestCase):

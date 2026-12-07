@@ -10,6 +10,7 @@ from ._backend import run_parallel
 from .config import DownloadConfig
 from .downloader import _Task
 from .errors import ConfigError
+from .limiter import RateLimiter
 from .logging_utils import configure_logging, get_logger
 from .progress import ProgressInfo
 from .result import DownloadResult
@@ -118,6 +119,13 @@ class DownloadManager:
         if workers < 1:
             raise ConfigError("concurrency must be >= 1")
 
+        shared_limiter = base.rate_limiter
+        if shared_limiter is None and base.rate_limit:
+            shared_limiter = RateLimiter(
+                base.rate_limit,
+                burst=max(base.read_size, min(1024 * 1024, max(1, base.rate_limit // 2))),
+            )
+
         configure_logging(base.log_file, base.log_level, base.log_console)
         self.log.info("Batch: %d file(s), %d at a time", len(url_list), min(workers, len(url_list)))
         started = time.monotonic()
@@ -133,6 +141,7 @@ class DownloadManager:
             """
             task_config = base.copy(
                 progress_callback=self._wrap_progress(index, len(url_list), callback),
+                rate_limiter=shared_limiter,
             )
             if on_file_start is not None:
                 try:

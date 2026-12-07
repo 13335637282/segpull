@@ -67,6 +67,27 @@ python -c "import segpull; print(segpull.backend_name, segpull.HAS_NATIVE); prin
 
 Windows 下若同时安装了 MSVC 和 MinGW，`OptionalBuildExt` 会优先选择可用的 MSVC；没有 `cl.exe` 时自动切到 `g++`（`mingw32`）。构建失败只会打印警告，`pip install .` 仍然成功。若原生扩展存在但加载失败，`backend_info()["error"]` 会保留原因，运行时会使用回退后端。
 
+## 可选 HTTP/2 附属模块
+
+核心库不依赖 `httpx`。需要 HTTP/2 多路复用时，安装附属 extra：
+
+```powershell
+pip install "segpull[http2]"
+```
+
+```python
+from segpull.http2 import HAS_H2, download_http2
+
+result = download_http2(
+    "https://example.com/large.iso",
+    "downloads/large.iso",
+    config=DownloadConfig(threads=8, chunk_size=4 * 1024 * 1024),
+)
+print(result.path, result.size, result.final_url)
+```
+
+`segpull.http2` 使用 `httpx.Client(http2=True)`，服务端不支持 HTTP/2 时自动退回 HTTP/1.1；Range 仍按分片下载，分片、限速和校验逻辑与核心一致。没有安装 `httpx[http2]` 时，直接 `import segpull` 不受影响，只有导入该模块会给出安装提示。HTTP/2 模块目前不维护跨进程状态文件，需要完整断点续传时请使用核心 `Downloader`。
+
 ## 项目结构
 
 ```text
@@ -373,6 +394,28 @@ download(
 
 `parse_size` 支持 `1024`、`"512K"`、`"4M"`、`"1.5GiB"`；K/KB/KiB 均按 1024 计算。
 
+`rate_limit` 是**共享总带宽**：单文件下载时它表示该文件的上限；`download_many` / CLI 批量下载时，同一批任务共用一个令牌桶，因此 `--rate-limit 2M` 表示整批合计约 2 MiB/s，而不是每个文件各 2 MiB/s。
+
+### 低速检测
+
+除了单次读超时，还可以设置“持续低于某个速度就判定为卡死”：
+
+```python
+download(
+    url,
+    "downloads/big.bin",
+    timeout_ms=60_000,       # 单次 socket 读超时
+    low_speed_limit="10K",   # 低于 10 KiB/s
+    low_speed_time=30,       # 持续 30 秒
+    max_retries=0,           # 不限制总次数
+    retry_limit_per_minute=20,
+)
+```
+
+`low_speed_limit=0` 关闭低速检测。触发后按普通网络错误处理：退避、重试、必要时刷新链接并从分片断点续传，不会把“慢”误判成“文件损坏”。
+
+CLI 对应参数为 `--low-speed-limit` 和 `--low-speed-time`；批量下载时 `--rate-limit` 同样是整批共享。
+
 ## 进度回调
 
 ```python
@@ -586,10 +629,11 @@ python -m unittest discover -s tests -v
 
 测试不依赖 pytest，使用本地 `ThreadingHTTPServer`，覆盖多线程、Range 回退、重定向、校验失败、断点续传、超时重试、过期链接刷新、限速、动态线程、批量隔离、CLI、原生/回退后端等场景。
 
-当前共 **78 个测试**：
+当前共 **84 个测试**：
 
-- `tests/test_segpull.py`：端到端下载、批量并发、CLI 和原生后端测试。
+- `tests/test_segpull.py`：端到端下载、批量并发、CLI、HTTP/2 附属模块和原生后端测试。
 - `tests/test_units.py`：文件名/头解析、配置校验、每分钟重试窗口、状态读写、进度格式化和后端边界测试。
+- `tests/test_docstrings.py`：公开函数的参数类型、默认值和中英双语说明契约。
 
 并发压力覆盖：
 
@@ -602,8 +646,8 @@ python -m unittest discover -s tests -v
 原生后端与纯 Python 回退必须都验证：
 
 ```text
-原生：Ran 78 tests ... OK
-回退：Ran 76 tests ... OK (skipped=2)
+原生：Ran 84 tests ... OK
+回退：Ran 84 tests ... OK (skipped=2)
 ```
 
 Windows 下临时移走 `.pyd`、验证后再移回的命令见 [AGENTS.md](AGENTS.md#强制验证纯-python-回退)。

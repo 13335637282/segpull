@@ -166,7 +166,19 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         help="retries allowed per segment in any 60s window; 0 = unlimited (default 30)",
     )
-    parser.add_argument("--rate-limit", help="shared bytes/second limit per file, e.g. 2M")
+    parser.add_argument(
+        "--rate-limit",
+        help="shared bytes/second limit, e.g. 2M; split across a batch, full speed for one file",
+    )
+    parser.add_argument(
+        "--low-speed-limit",
+        help="bytes/second floor, e.g. 10K; 0 disables low-speed detection",
+    )
+    parser.add_argument(
+        "--low-speed-time",
+        type=float,
+        help="seconds below the floor before failing (default 10)",
+    )
     parser.add_argument("--hash", dest="hash_type", help="checksum algorithm (default sha256)")
     parser.add_argument("--expected-hash", help="expected checksum (optionally sha256:...)")
     parser.add_argument("--part-dir", help="directory for .part-N chunk files")
@@ -204,6 +216,8 @@ def _overrides(args: argparse.Namespace) -> dict[str, Any]:
         "max_retries": args.max_retries,
         "retry_limit_per_minute": args.retry_limit_per_minute,
         "rate_limit": args.rate_limit,
+        "low_speed_limit": args.low_speed_limit,
+        "low_speed_time": args.low_speed_time,
         "hash_type": args.hash_type,
         "expected_hash": args.expected_hash,
         "part_dir": args.part_dir,

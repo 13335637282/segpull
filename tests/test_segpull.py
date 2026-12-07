@@ -32,6 +32,7 @@ from segpull import (
     Downloader,
     DownloadManager,
     HAS_NATIVE,
+    NetworkTimeoutError,
     PartsDirOccupiedError,
     SegpullError,
     backend_info,
@@ -42,6 +43,7 @@ from segpull._backend import Thread as BackendThread
 from segpull._backend import run_parallel
 from segpull.cli import main as cli_main
 from segpull.errors import ConfigError
+from segpull.http2 import HAS_HTTPX, download_http2
 from segpull.logging_utils import reset_logging
 from segpull.progress import ProgressInfo
 from segpull.state import load_state, part_path, state_path
@@ -87,11 +89,16 @@ class _Handler(BaseHTTPRequestHandler):
             return DATA, False, False
         return DATA, True, False
 
-    def _headers(self, total: int, supports_ranges: bool) -> None:
+    def _headers(
+        self,
+        total: int,
+        supports_ranges: bool,
+        content_length: int | None = None,
+    ) -> None:
         self.send_header("Content-Type", "application/octet-stream")
         self.send_header("ETag", '"fixture-v1"')
         self.send_header("Last-Modified", "Wed, 01 Jan 2025 00:00:00 GMT")
-        self.send_header("Content-Length", str(total))
+        self.send_header("Content-Length", str(total if content_length is None else content_length))
         self.send_header("Accept-Ranges", "bytes" if supports_ranges else "none")
 
     def _parse_range(self, total: int) -> tuple[int, int] | None:
@@ -186,9 +193,7 @@ class _Handler(BaseHTTPRequestHandler):
         else:
             body = payload
             self.send_response(200)
-        self._headers(total, supports_ranges)
-        if requested_range is not None:
-            self.send_header("Content-Length", str(len(body)))
+        self._headers(total, supports_ranges, len(body) if requested_range is not None else None)
         self.end_headers()
 
         try:
@@ -512,6 +517,22 @@ class TestDownload(ServerCase):
         self.assertEqual(dest.read_bytes(), DATA)
         self.assertGreater(result.elapsed, 0.3)
 
+    def test_low_speed_detection_raises_network_timeout(self) -> None:
+        dest = self.tmp / "low-speed.bin"
+        with self.assertRaises(NetworkTimeoutError):
+            download(
+                f"{self.base}/slow.bin",
+                dest,
+                config=self.config(
+                    threads=1,
+                    chunk_size=512_000,
+                    max_retries=1,
+                    low_speed_limit=10 * 1024 * 1024,
+                    low_speed_time=0.2,
+                ),
+            )
+        self.assertFalse(dest.exists())
+
     def test_manual_reassign_redistributes_remaining_work(self) -> None:
         dest = self.tmp / "reassign.bin"
         downloader = Downloader(
@@ -766,6 +787,32 @@ class TestBatch(ServerCase):
                 [f"{self.base}/data.bin", f"{self.base}/data.bin"],
                 dest=self.tmp / "batch3",
             )
+
+
+@unittest.skipUnless(HAS_HTTPX, "httpx is not installed")
+class TestHttp2Addon(ServerCase):
+    def test_segmented_download(self) -> None:
+        dest = self.tmp / "http2.bin"
+        config = DownloadConfig(
+            threads=4,
+            chunk_size=65_536,
+            verify=False,
+            timeout_ms=5_000,
+        )
+        result = download_http2(
+            f"{self.base}/data.bin",
+            dest,
+            config=config,
+        )
+        self.assertEqual(dest.read_bytes(), DATA)
+        self.assertEqual(result.size, len(DATA))
+        self.assertFalse(list((self.tmp / f".{dest.name}.parts").glob("*.part-*")))
+
+    def test_falls_back_when_ranges_are_not_supported(self) -> None:
+        dest = self.tmp / "http2-norange.bin"
+        config = DownloadConfig(threads=3, verify=False, timeout_ms=5_000)
+        download_http2(f"{self.base}/norange.bin", dest, config=config)
+        self.assertEqual(dest.read_bytes(), DATA)
 
 
 class TestBackend(unittest.TestCase):

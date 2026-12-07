@@ -198,14 +198,12 @@ class _Task:
         self._state_file: Path | None = None
         self._tmp_path: Path | None = None
         self._opener = make_opener(proxy=config.proxy, verify_tls=config.verify_tls)
-        self._limiter: RateLimiter | None = (
-            RateLimiter(
+        self._limiter: Any = config.rate_limiter
+        if self._limiter is None and config.rate_limit:
+            self._limiter = RateLimiter(
                 config.rate_limit,
                 burst=max(config.read_size, min(1024 * 1024, max(1, config.rate_limit // 2))),
             )
-            if config.rate_limit
-            else None
-        )
 
         # Concurrency bookkeeping
         self._cv = threading.Condition()
@@ -1219,7 +1217,15 @@ class _Task:
         """
         read_size = max(1, int(self.cfg.read_size))
         remaining = expected_bytes
-        stall_seconds = (self.cfg.stall_timeout_ms or self.cfg.timeout_ms) / 1000.0
+        stream_timeout_ms = self.cfg.stall_timeout_ms or self.cfg.timeout_ms
+        if self.cfg.low_speed_limit > 0:
+            # A silent socket never runs the window check below; cap the read
+            # timeout so a zero-byte stall is noticed within low_speed_time.
+            stream_timeout_ms = min(
+                stream_timeout_ms,
+                max(100, int(self.cfg.low_speed_time * 1000)),
+            )
+        stall_seconds = stream_timeout_ms / 1000.0
         try:
             raw = getattr(getattr(response, "fp", None), "raw", None)
             sock = getattr(raw, "_sock", None)
@@ -1232,6 +1238,8 @@ class _Task:
             handle.seek(offset)
             handle.truncate(offset)
             last_flush = time.monotonic()
+            speed_window_start = time.monotonic()
+            speed_window_bytes = 0
             while remaining is None or remaining > 0:
                 if self._stop.is_set() or self._cancel_requested():
                     raise DownloadCancelled("download cancelled")
@@ -1249,6 +1257,24 @@ class _Task:
                     remaining -= len(data)
                 segment.downloaded = offset
                 now = time.monotonic()
+                speed_window_bytes += len(data)
+                if self.cfg.low_speed_limit > 0 and now - speed_window_start >= self.cfg.low_speed_time:
+                    window_elapsed = max(1e-6, now - speed_window_start)
+                    window_speed = speed_window_bytes / window_elapsed
+                    if window_speed < self.cfg.low_speed_limit:
+                        raise NetworkTimeoutError(
+                            f"speed {window_speed:.0f} B/s stayed below "
+                            f"{self.cfg.low_speed_limit} B/s for {window_elapsed:.1f}s "
+                            f"in segment {segment.index}",
+                            details={
+                                "speed": int(window_speed),
+                                "limit": self.cfg.low_speed_limit,
+                                "seconds": round(window_elapsed, 3),
+                                "segment": segment.index,
+                            },
+                        )
+                    speed_window_start = now
+                    speed_window_bytes = 0
                 if now - last_flush >= 0.5:
                     handle.flush()
                     last_flush = now

@@ -35,6 +35,7 @@ DEFAULT_PROGRESS_INTERVAL: float = 0.1
 DEFAULT_SCALE_INTERVAL: float = 1.0
 DEFAULT_STATE_FLUSH_INTERVAL: float = 1.0
 DEFAULT_REFRESH_INTERVAL: float = 1.0
+DEFAULT_LOW_SPEED_TIME: float = 10.0
 
 _SIZE_RE: re.Pattern[str] = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([a-zA-Z]*)\s*$")
 _SIZE_UNITS: dict[str, int] = {
@@ -175,6 +176,12 @@ class DownloadConfig:
     retry_jitter: float = 0.2
     rate_limit: Optional[int] = None
     """Bytes per second shared by this file's workers. ``None``/``0`` = unlimited."""
+    rate_limiter: Optional[Any] = None
+    """Optional shared limiter object with ``wait(bytes)``; used by batch downloads."""
+    low_speed_limit: int = 0
+    """Bytes/second floor per worker; sustained speed below this triggers a timeout. ``0`` disables."""
+    low_speed_time: float = DEFAULT_LOW_SPEED_TIME
+    """Seconds the speed must stay below ``low_speed_limit`` before failing."""
     headers: Dict[str, str] = field(default_factory=dict)
     user_agent: str = "segpull/0.2.2"
     proxy: Optional[str] = None
@@ -312,6 +319,20 @@ class DownloadConfig:
                 )
             if self.rate_limit == 0:
                 self.rate_limit = None
+
+        if self.rate_limiter is not None and not callable(getattr(self.rate_limiter, "wait", None)):
+            raise ConfigError("rate_limiter must provide a callable wait(bytes) method")
+
+        if isinstance(self.low_speed_limit, str):
+            self.low_speed_limit = parse_size(self.low_speed_limit, field_name="low_speed_limit")
+        if isinstance(self.low_speed_limit, bool):
+            raise ConfigError("low_speed_limit must be a byte rate, not a boolean")
+        self.low_speed_limit = int(self.low_speed_limit)
+        if self.low_speed_limit < 0:
+            raise ConfigError("low_speed_limit must be >= 0")
+        self.low_speed_time = float(self.low_speed_time)
+        if self.low_speed_time <= 0:
+            raise ConfigError("low_speed_time must be > 0")
 
         for name in ("overwrite", "skip_existing", "verify", "resume", "delete_parts",
                      "keep_parts_on_error", "log_console", "verify_tls"):
@@ -514,6 +535,8 @@ def _env_overrides() -> dict[str, Any]:
         "retry_backoff_max": ("SEGPULL_RETRY_BACKOFF_MAX", float),
         "retry_jitter": ("SEGPULL_RETRY_JITTER", float),
         "rate_limit": ("SEGPULL_RATE_LIMIT", lambda v: parse_size(v, field_name="SEGPULL_RATE_LIMIT")),
+        "low_speed_limit": ("SEGPULL_LOW_SPEED_LIMIT", lambda v: parse_size(v, field_name="SEGPULL_LOW_SPEED_LIMIT")),
+        "low_speed_time": ("SEGPULL_LOW_SPEED_TIME", float),
         "hash_type": ("SEGPULL_HASH_TYPE", str),
         "expected_hash": ("SEGPULL_EXPECTED_HASH", str),
         "verify": ("SEGPULL_VERIFY", parse_bool),

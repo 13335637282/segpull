@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    name: test (${{ matrix.os }}, py${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.11", "3.12", "3.13"]
+    steps:
+      - name: Download source archive
+        shell: bash
+        run: |
+          curl -L --fail --retry 3 -o source.tar.gz "https://github.com/${{ github.repository }}/archive/${{ github.sha }}.tar.gz"
+          tar -xzf source.tar.gz --strip-components=1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - name: Install
+        run: python -m pip install -e .
+      - name: Build native extension (optional)
+        continue-on-error: true
+        run: python setup.py build_ext --inplace --force
+      - name: Compile
+        run: python -m compileall -q segpull tests
+      - name: Test
+        run: python -m unittest discover -s tests -v
+      - name: Backend
+        run: python -c "import segpull; print(segpull.backend_name, segpull.backend_info())"

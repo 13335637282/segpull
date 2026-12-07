@@ -28,6 +28,7 @@ Repository = "https://github.com/13335637282/segpull"
 Issues = "https://github.com/13335637282/segpull/issues"
 [project.optional-dependencies]
 dev = ["pytest>=7"]
+http2 = ["httpx[http2]>=0.27"]
 
 [project.scripts]
 segpull = "segpull.cli:main"
