@@ -12,3 +12,4 @@ native/build.log
 .mypy_cache/
 .idea/
 *.log
+*.pyd.locked
