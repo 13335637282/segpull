@@ -62,7 +62,8 @@
 
 | 版本 | 渠道 | 说明 |
 | --- | --- | --- |
-| `0.2.1` | PyPI / GitHub Release | 当前版本；首次由 OIDC 自动发布 |
+| `0.2.2` | PyPI / GitHub Release | 错误码、`on_error` 回调、按分钟重试限制；当前版本 |
+| `0.2.1` | PyPI / GitHub Release | 首个由 OIDC 自动发布的版本 |
 | `0.2.0` | PyPI / GitHub Release | 首个 PyPI 版本，手动上传 |
 | `0.1.0` | GitHub Release | 首个 C++ wheel，仅 GitHub |
 
