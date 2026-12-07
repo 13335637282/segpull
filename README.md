@@ -11,11 +11,23 @@
 
 ## 安装
 
+从 PyPI 安装（当前版本 `0.2.1`）：
+
+```bash
+pip install segpull
+# 升级
+pip install --upgrade segpull
+```
+
+从源码安装或开发：
+
 ```bash
 pip install .
 # 开发模式
 pip install -e .[dev]
 ```
+
+PyPI 项目页：<https://pypi.org/project/segpull/>
 
 安装时会**尝试**编译可选的 C++ 扩展。没有 C++ 编译器、编译失败或平台不支持时，安装不会失败，运行时会自动使用纯 Python 线程后端。
 
@@ -437,6 +449,16 @@ python -m unittest discover -s tests -v
 ```
 
 Windows 下临时移走 `.pyd`、验证后再移回的命令见 [AGENTS.md](AGENTS.md#强制验证纯-python-回退)。
+
+## 发布记录
+
+| 版本 | 渠道 | 说明 |
+| --- | --- | --- |
+| `0.2.1` | PyPI / GitHub Release | 当前版本；由 GitHub Actions Trusted Publishing（OIDC）自动发布，无长期 token |
+| `0.2.0` | PyPI / GitHub Release | 首个 PyPI 版本，手动上传 |
+| `0.1.0` | GitHub Release | 首个 C++ wheel，仅 GitHub |
+
+发布由 `v*` tag 触发，流程见 [AGENTS.md](AGENTS.md#pypi-发布)。
 
 ## License
 

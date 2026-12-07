@@ -52,6 +52,30 @@
 & 'C:\Program Files\Python311\python.exe' -m build
 ```
 
+## PyPI 发布
+
+- PyPI 项目：<https://pypi.org/project/segpull/>
+- 安装/升级：`pip install segpull`、`pip install --upgrade segpull`
+- 发布方式：GitHub Actions **Trusted Publishing（OIDC）**，不需要长期 API token。
+- PyPI 发布者配置：仓库 `13335637282/fastdownloader`，工作流 `release.yml`，environment 为“任意”（不要求环境名）。
+- 发布记录：
+
+| 版本 | 渠道 | 说明 |
+| --- | --- | --- |
+| `0.2.1` | PyPI / GitHub Release | 当前版本；首次由 OIDC 自动发布 |
+| `0.2.0` | PyPI / GitHub Release | 首个 PyPI 版本，手动上传 |
+| `0.1.0` | GitHub Release | 首个 C++ wheel，仅 GitHub |
+
+发布步骤：
+
+1. 同步版本号：`pyproject.toml`、`segpull/__init__.py`、`segpull/config.py` 的 `user_agent`、`segpull.example.toml`、`native/segpull_native.cpp` 的模块 `__version__`。
+2. 原生后端完整测试通过；隐藏 `.pyd`/`.so` 后回退测试通过。
+3. `python -m build` 构建 wheel + sdist，确认 wheel 含 `.pyd`。
+4. 提交并推送 `main`，创建并推送 `vX.Y.Z` tag。
+5. `.github/workflows/release.yml` 自动创建 GitHub Release，并通过 OIDC 发布到 PyPI。
+
+不要把 PyPI token、`dist/`、`build/`、`.pyd`/`.so` 提交到仓库。
+
 ### 强制验证纯 Python 回退
 
 临时移走已编译扩展，跑完整测试后必须移回：
