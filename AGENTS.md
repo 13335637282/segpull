@@ -4,7 +4,7 @@
 
 ## 项目定位
 
-`segpull` 是一个零运行时依赖的 Python 3.11+ HTTP 大文件下载库：
+`segpull` 是一个零运行时依赖的 Python 3.11–3.14 HTTP 大文件下载库：
 
 - Python 负责 HTTP 探测、Range 规划、断点状态、限速、校验、分片合并和 CLI。
 - 可选 C++17（CPython C API）后端负责线程创建和 worker 池调度。
@@ -62,7 +62,8 @@
 
 | 版本 | 渠道 | 说明 |
 | --- | --- | --- |
-| `0.2.3` | PyPI / GitHub Release | 批量总限速、低速检测、可选 HTTP/2 附属模块；当前版本 |
+| `0.2.4` | PyPI / GitHub Release | 限制 Python `<3.15`，避免 3.15 alpha 依赖不兼容；当前版本 |
+| `0.2.3` | PyPI / GitHub Release | 批量总限速、低速检测、可选 HTTP/2 附属模块 |
 | `0.2.2` | PyPI / GitHub Release | 错误码、`on_error` 回调、按分钟重试限制 |
 | `0.2.1` | PyPI / GitHub Release | 首个由 OIDC 自动发布的版本 |
 | `0.2.0` | PyPI / GitHub Release | 首个 PyPI 版本，手动上传 |

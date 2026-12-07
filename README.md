@@ -4,14 +4,14 @@
 
 支持多线程分片、断点续传、超时/卡顿自动重试、过期链接刷新、限速、校验、批量并发、分片落盘、进度回调、日志、配置文件与环境变量。
 
-- Python 3.11+
+- Python 3.11–3.14（暂不支持 3.15 alpha；其 `anyio` / `pydantic_core` 生态尚不兼容）
 - Windows / Linux / macOS
 - 纯 Python 回退只依赖 `urllib`、`hashlib`、`threading` 等标准库
 - 可选 C++17 后端把线程创建与 worker 调度交给原生代码；无编译器时自动降级
 
 ## 安装
 
-从 PyPI 安装（当前版本 `0.2.3`）：
+从 PyPI 安装（当前版本 `0.2.4`）：
 
 ```bash
 pip install segpull
@@ -656,7 +656,8 @@ Windows 下临时移走 `.pyd`、验证后再移回的命令见 [AGENTS.md](AGEN
 
 | 版本 | 渠道 | 说明 |
 | --- | --- | --- |
-| `0.2.3` | PyPI / GitHub Release | 批量总限速、低速检测、可选 HTTP/2 附属模块；当前版本 |
+| `0.2.4` | PyPI / GitHub Release | 限制 Python `<3.15`，避免 3.15 alpha 的依赖不兼容；当前版本 |
+| `0.2.3` | PyPI / GitHub Release | 批量总限速、低速检测、可选 HTTP/2 附属模块 |
 | `0.2.2` | PyPI / GitHub Release | 错误码、`on_error` 回调、按分钟重试限制 |
 | `0.2.1` | PyPI / GitHub Release | 首个由 GitHub Actions Trusted Publishing（OIDC）自动发布的版本 |
 | `0.2.0` | PyPI / GitHub Release | 首个 PyPI 版本，手动上传 |
