@@ -183,7 +183,7 @@ class DownloadConfig:
     low_speed_time: float = DEFAULT_LOW_SPEED_TIME
     """Seconds the speed must stay below ``low_speed_limit`` before failing."""
     headers: Dict[str, str] = field(default_factory=dict)
-    user_agent: str = "segpull/0.2.2"
+    user_agent: str = "segpull/0.2.3"
     proxy: Optional[str] = None
     verify_tls: bool = True
     url_refresher: Optional[Callable[[str], str]] = None

@@ -11,7 +11,7 @@
 
 ## 安装
 
-从 PyPI 安装（当前版本 `0.2.2`）：
+从 PyPI 安装（当前版本 `0.2.3`）：
 
 ```bash
 pip install segpull
@@ -656,7 +656,8 @@ Windows 下临时移走 `.pyd`、验证后再移回的命令见 [AGENTS.md](AGEN
 
 | 版本 | 渠道 | 说明 |
 | --- | --- | --- |
-| `0.2.2` | PyPI / GitHub Release | 错误码、`on_error` 回调、按分钟重试限制；当前版本 |
+| `0.2.3` | PyPI / GitHub Release | 批量总限速、低速检测、可选 HTTP/2 附属模块；当前版本 |
+| `0.2.2` | PyPI / GitHub Release | 错误码、`on_error` 回调、按分钟重试限制 |
 | `0.2.1` | PyPI / GitHub Release | 首个由 GitHub Actions Trusted Publishing（OIDC）自动发布的版本 |
 | `0.2.0` | PyPI / GitHub Release | 首个 PyPI 版本，手动上传 |
 | `0.1.0` | GitHub Release | 首个 C++ wheel，仅 GitHub |
