@@ -41,6 +41,7 @@ class ThreadProgress:
     total: int | None = None
     bytes_done: int = 0
     segments_done: int = 0
+    retries: int = 0
     speed: float = 0.0
     error: str | None = None
 
@@ -71,6 +72,7 @@ class ThreadProgress:
             "percent": self.percent,
             "bytes_done": self.bytes_done,
             "segments_done": self.segments_done,
+            "retries": self.retries,
             "speed": self.speed,
             "error": self.error,
         }
@@ -89,6 +91,12 @@ class ThreadProgressSnapshot:
     elapsed: float = 0.0
     threads: list[ThreadProgress] = field(default_factory=list)
     timestamp: float = field(default_factory=time.time)
+    segments: list[dict[str, Any]] = field(default_factory=list)
+    redirects: tuple[str, ...] = ()
+    retries: int = 0
+    resume_bytes: int = 0
+    reassignments: int = 0
+    final_url: str = ""
 
     @property
     def fraction(self) -> float | None:
@@ -127,6 +135,12 @@ class ThreadProgressSnapshot:
             "elapsed": self.elapsed,
             "active_threads": self.active_threads,
             "timestamp": self.timestamp,
+            "final_url": self.final_url,
+            "redirects": list(self.redirects),
+            "retries": self.retries,
+            "resume_bytes": self.resume_bytes,
+            "reassignments": self.reassignments,
+            "segments": list(self.segments),
             "threads": [thread.as_dict() for thread in self.threads],
         }
 

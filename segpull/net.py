@@ -12,7 +12,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Mapping, Optional
+from typing import Any, Mapping, Optional
 
 from .config import DownloadConfig
 from .errors import ProbeError
@@ -25,6 +25,29 @@ _WIN_RESERVED: set[str] = {
     *(f"com{i}" for i in range(1, 10)),
     *(f"lpt{i}" for i in range(1, 10)),
 }
+
+
+class _RedirectRecorder(urllib.request.HTTPRedirectHandler):
+    """Record every redirect target while still using urllib's redirect logic."""
+
+    def __init__(self) -> None:
+        """Create an empty redirect chain."""
+        self.chain: list[str] = []
+
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Mapping[str, str],
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        """Remember the absolute target before delegating to urllib."""
+        target = urllib.parse.urljoin(req.full_url, newurl)
+        if not self.chain or self.chain[-1] != target:
+            self.chain.append(target)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 @dataclass
@@ -40,6 +63,7 @@ class SourceInfo:
     last_modified: str | None = None
     content_type: str | None = None
     status: int | None = None
+    redirects: tuple[str, ...] = ()
 
     @property
     def resumable(self) -> bool:
@@ -48,14 +72,18 @@ class SourceInfo:
 
 
 def make_opener(*, proxy: str | None = None, verify_tls: bool = True) -> urllib.request.OpenerDirector:
-    """Build a urllib opener with optional proxy and TLS-verification settings."""
+    """Build a urllib opener with optional proxy, TLS and redirect history."""
     handlers: list[urllib.request.BaseHandler] = []
     if proxy:
         handlers.append(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
     if not verify_tls:
         context = ssl._create_unverified_context()  # noqa: SLF001 - intentional opt-out
         handlers.append(urllib.request.HTTPSHandler(context=context))
-    return urllib.request.build_opener(*handlers)
+    recorder = _RedirectRecorder()
+    handlers.append(recorder)
+    opener = urllib.request.build_opener(*handlers)
+    setattr(opener, "segpull_redirects", recorder.chain)
+    return opener
 
 
 def build_headers(config: DownloadConfig) -> dict[str, str]:
@@ -176,6 +204,7 @@ def _info_from_response(
     status: int | None = None,
     forced_size: int | None = None,
     supports_ranges: bool | None = None,
+    redirects: tuple[str, ...] = (),
 ) -> SourceInfo:
     """Build :class:`SourceInfo` from a live response's headers and URL."""
     headers = response.headers
@@ -199,7 +228,13 @@ def _info_from_response(
         last_modified=headers.get("Last-Modified"),
         content_type=headers.get("Content-Type"),
         status=status if status is not None else getattr(response, "status", None),
+        redirects=redirects,
     )
+
+
+def _current_redirects(opener: urllib.request.OpenerDirector) -> tuple[str, ...]:
+    """Return the redirect targets recorded by this opener."""
+    return tuple(getattr(opener, "segpull_redirects", ()) or ())
 
 
 def probe(
@@ -218,6 +253,9 @@ def probe(
         raise ProbeError(f"invalid URL: {url!r}")
 
     opener = opener or make_opener(proxy=config.proxy, verify_tls=config.verify_tls)
+    chain = getattr(opener, "segpull_redirects", None)
+    if isinstance(chain, list):
+        chain.clear()
     headers = build_headers(config)
     timeout_s = timeout if timeout is not None else config.timeout_ms / 1000.0
 
@@ -226,7 +264,9 @@ def probe(
     try:
         request = urllib.request.Request(url, headers=headers, method="HEAD")
         with opener.open(request, timeout=timeout_s) as response:
-            head_info = _info_from_response(response, url=url)
+            head_info = _info_from_response(
+                response, url=url, redirects=_current_redirects(opener)
+            )
     except urllib.error.HTTPError as exc:
         head_error = exc
         code = exc.code
@@ -258,7 +298,13 @@ def probe(
         with opener.open(request, timeout=timeout_s) as response:
             status = getattr(response, "status", None)
             if status == 206:
-                info = _info_from_response(response, url=url, status=status, supports_ranges=True)
+                info = _info_from_response(
+                    response,
+                    url=url,
+                    status=status,
+                    supports_ranges=True,
+                    redirects=_current_redirects(opener),
+                )
                 if info.size is None:
                     content_range = parse_content_range(response.headers.get("Content-Range"))
                     if content_range and content_range[2] is not None:
@@ -275,6 +321,7 @@ def probe(
                     status=status,
                     forced_size=size,
                     supports_ranges=False,
+                    redirects=_current_redirects(opener),
                 )
                 info.filename = filename_from_headers(response.headers) or (
                     head_info.filename if head_info else info.filename
@@ -300,6 +347,7 @@ def probe(
                     or (head_info.last_modified if head_info else None),
                     content_type=head_info.content_type if head_info else None,
                     status=416,
+                    redirects=_current_redirects(opener),
                 )
         detail = f" (HEAD also failed: {head_error})" if head_error else ""
         raise ProbeError(

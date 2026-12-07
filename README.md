@@ -104,6 +104,7 @@ print(result.path, result.size, result.elapsed, result.checksum)
 | `skipped` | 是否因目标文件已完整而跳过 |
 | `checksum` / `hash_type` | 校验值 |
 | `threads` | 实际使用的线程数 |
+| `final_url` / `redirects` | 重定向后的最终 URL / 重定向链 |
 | `success` / `error` | 是否成功 / 失败原因 |
 
 失败时默认抛出 `SegpullError` 子类；批量模式默认把失败保存在结果里。旧名 `FastDLError` 仍作为同一基类的兼容别名导出。
@@ -199,6 +200,51 @@ download(
     url_refresher=refresh,
 )
 ```
+
+## 卡顿、重分配与自定义策略
+
+`_stream_body` 用 `stall_timeout_ms` 作为单次 socket 读取超时；超时后会刷新链接并从分片已落盘位置续传。`refresh_timeout_ms` 单独控制刷新探测的超时：
+
+```python
+download(
+    url,
+    "downloads/big.bin",
+    timeout_ms=3000,
+    stall_timeout_ms=15000,   # 15s 没有新字节就认为卡顿
+    refresh_timeout_ms=5000,  # 刷新签名链接的探测超时
+    reassign_at=0.6,          # 进度到 60% 时自动重分配剩余任务
+    reassign_func=my_strategy,
+)
+
+# 下载过程中从另一个线程手动触发
+downloader = Downloader(config)
+downloader.reassign()
+print(downloader.detail())    # 分片、重试次数、重定向链、续传字节
+```
+
+`reassign_func` 接收 `ReassignContext`（`url/filename/total_size/downloaded/fraction/threads/reason/config`），返回目标线程数或 `None` 保持当前值。`segment_scheduler(size, chunk_size, max_segments)` 可返回自定义 `(start, end)` 列表，用来替换默认分片规划。两者都有异常保护，出错时回退到默认行为。
+
+## 插件式扩展
+
+把 `.py` 文件放进 `~/.segpull/plugins/`、`SEGPULL_PLUGINS` 指定目录或当前目录的 `.segpull/plugins/`，即可注册策略、调度器和 UI 面板：
+
+```python
+# ~/.segpull/plugins/night_mode.py
+from segpull import Panel
+
+def strategy(ctx):
+    return 4 if ctx.reason == "manual" else ctx.threads
+
+def scheduler(size, chunk, maximum):
+    return [(0, size - 1)]
+
+def register(registry):
+    registry.register_strategy("steady", strategy)
+    registry.register_scheduler("whole", scheduler)
+    registry.register_panel(Panel("night", "夜间下载", ("speed", "eta")))
+```
+
+`segpull.PluginRegistry`、`load_plugins()` 可用于自定义加载。插件在本地 Python 进程中执行，**没有沙箱**，只加载你信任的文件。Web/Qt UI 通过 `/api/plugins` 读取注册表，策略和调度器可直接在表单中选择。
 
 ## 限速、chunk_size 与校验
 

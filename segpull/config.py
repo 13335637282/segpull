@@ -111,6 +111,20 @@ class ThreadContext:
     config: "DownloadConfig"
 
 
+@dataclass(frozen=True)
+class ReassignContext:
+    """Information passed to a custom reassignment policy."""
+
+    url: str
+    filename: str
+    total_size: int | None
+    downloaded: int
+    fraction: float | None
+    threads: int
+    reason: str
+    config: "DownloadConfig"
+
+
 @dataclass
 class DownloadConfig:
     """All tunable knobs for a download.
@@ -153,6 +167,16 @@ class DownloadConfig:
     verify_tls: bool = True
     url_refresher: Optional[Callable[[str], str]] = None
     """Optional callback returning a fresh URL when a signed link expires."""
+    stall_timeout_ms: int = 0
+    """Treat a socket read that blocks this long as a stall. ``0`` uses timeout_ms."""
+    refresh_timeout_ms: int = 0
+    """Timeout for the refresh probe. ``0`` uses timeout_ms."""
+    reassign_at: float = 0.0
+    """Automatically reassign remaining work at this progress fraction (0 = off)."""
+    reassign_func: Optional[Callable[[ReassignContext], int | None]] = None
+    """Optional policy returning a new worker count when reassigning."""
+    segment_scheduler: Optional[Callable[[int, int, int], list[tuple[int, int]]]] = None
+    """Optional ``(size, chunk_size, max_segments) -> [(start, end-inclusive)]`` planner."""
 
     # Integrity / resume -------------------------------------------------------
     verify: bool = True
@@ -189,6 +213,10 @@ class DownloadConfig:
             raise ConfigError("thread_rule must be callable")
         if self.url_refresher is not None and not callable(self.url_refresher):
             raise ConfigError("url_refresher must be callable")
+        for callback_name in ("reassign_func", "segment_scheduler"):
+            callback = getattr(self, callback_name)
+            if callback is not None and not callable(callback):
+                raise ConfigError(f"{callback_name} must be callable")
 
         for name in (
             "threads",
@@ -220,6 +248,14 @@ class DownloadConfig:
             raise ConfigError("max_segments must be >= 1")
         if self.timeout_ms <= 0:
             raise ConfigError("timeout_ms must be > 0")
+        for name in ("stall_timeout_ms", "refresh_timeout_ms"):
+            value = int(getattr(self, name))
+            if value < 0:
+                raise ConfigError(f"{name} must be >= 0")
+            setattr(self, name, value)
+        self.reassign_at = float(self.reassign_at or 0.0)
+        if not 0.0 <= self.reassign_at <= 1.0:
+            raise ConfigError("reassign_at must be between 0 and 1")
         if self.max_retries < 0:
             raise ConfigError("max_retries must be >= 0")
         for name in ("retry_backoff", "retry_backoff_max", "progress_interval", "scale_interval",
@@ -396,6 +432,9 @@ def _env_overrides() -> dict[str, Any]:
         "read_size": ("SEGPULL_READ_SIZE", lambda v: parse_size(v, field_name="SEGPULL_READ_SIZE")),
         "max_segments": ("SEGPULL_MAX_SEGMENTS", int),
         "timeout_ms": ("SEGPULL_TIMEOUT_MS", int),
+        "stall_timeout_ms": ("SEGPULL_STALL_TIMEOUT_MS", int),
+        "refresh_timeout_ms": ("SEGPULL_REFRESH_TIMEOUT_MS", int),
+        "reassign_at": ("SEGPULL_REASSIGN_AT", float),
         "max_retries": ("SEGPULL_MAX_RETRIES", int),
         "retry_backoff": ("SEGPULL_RETRY_BACKOFF", float),
         "retry_backoff_max": ("SEGPULL_RETRY_BACKOFF_MAX", float),

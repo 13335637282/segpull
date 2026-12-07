@@ -368,6 +368,8 @@ class TestDownload(ServerCase):
         result = download(f"{self.base}/redirect", dest, config=self.config(threads=2))
         self.assertEqual(dest.read_bytes(), DATA)
         self.assertTrue(result.success)
+        self.assertTrue(result.final_url.endswith("/data.bin"))
+        self.assertTrue(any(url.endswith("/data.bin") for url in result.redirects))
 
     def test_checksum_mismatch_leaves_no_final_file(self) -> None:
         dest = self.tmp / "bad.bin"
@@ -461,6 +463,38 @@ class TestDownload(ServerCase):
         )
         self.assertEqual(dest.read_bytes(), DATA)
         self.assertGreater(result.elapsed, 0.3)
+
+    def test_manual_reassign_redistributes_remaining_work(self) -> None:
+        dest = self.tmp / "reassign.bin"
+        downloader = Downloader(
+            self.config(
+                threads=2,
+                thread_mode="dynamic",
+                min_threads=2,
+                max_threads=4,
+                rate_limit=256 * 1024,
+                chunk_size=32 * 1024,
+            )
+        )
+        results = []
+        worker = threading.Thread(
+            target=lambda: results.append(
+                downloader.download(f"{self.base}/slow.bin", dest)
+            )
+        )
+        worker.start()
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            if downloader.thread_progress().status == "downloading":
+                break
+            time.sleep(0.02)
+        self.assertTrue(downloader.reassign())
+        worker.join(timeout=10.0)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(len(results), 1)
+        self.assertTrue(results[0].success)
+        self.assertGreaterEqual(downloader.thread_progress().reassignments, 1)
+        self.assertEqual(dest.read_bytes(), SLOW_DATA)
 
     def test_dynamic_threads(self) -> None:
         dest = self.tmp / "dynamic.bin"

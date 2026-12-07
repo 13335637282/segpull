@@ -18,6 +18,8 @@ class DownloadResult:
     checksum: str | None = None
     hash_type: str | None = None
     threads: int = 1
+    final_url: str = ""
+    redirects: tuple[str, ...] = ()
     error: BaseException | None = None
 
     @property

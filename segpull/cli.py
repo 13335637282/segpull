@@ -189,6 +189,8 @@ def _result_payload(result: DownloadResult) -> dict[str, Any]:
         "skipped": result.skipped,
         "retries": result.retries,
         "threads": result.threads,
+        "final_url": result.final_url,
+        "redirects": list(result.redirects),
         "checksum": result.checksum,
         "hash_type": result.hash_type,
         "error": str(result.error) if result.error is not None else None,

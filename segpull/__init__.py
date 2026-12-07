@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 
 from ._backend import HAS_NATIVE, backend_info, backend_name
-from .config import DownloadConfig, ThreadContext, parse_bool, parse_size
+from .config import DownloadConfig, ReassignContext, ThreadContext, parse_bool, parse_size
 from .downloader import Downloader
 from .errors import (
     ChecksumMismatchError,
@@ -31,6 +31,7 @@ from .errors import (
     SourceChangedError,
 )
 from .manager import DownloadManager
+from .plugins import Panel, PluginRegistry, load_plugins
 from .progress import (
     ConsoleProgress,
     ProgressInfo,
@@ -94,6 +95,10 @@ __all__ = [
     "ThreadProgressSnapshot",
     "ConsoleProgress",
     "ThreadContext",
+    "ReassignContext",
+    "Panel",
+    "PluginRegistry",
+    "load_plugins",
     "null_progress",
     "parse_size",
     "parse_bool",

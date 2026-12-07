@@ -71,6 +71,8 @@ class Segment:
     end: int | None
     downloaded: int = 0
     completed: bool = False
+    retries: int = 0
+    status: str = "pending"
 
     @property
     def length(self) -> int | None:
@@ -146,6 +148,12 @@ class _Task:
         self._error: BaseException | None = None
         self._error_lock = threading.Lock()
         self._cancel_event = config.cancel_event
+        self._redirects: tuple[str, ...] = ()
+
+        # Reassignment bookkeeping
+        self._reassign_event = threading.Event()
+        self._auto_reassigned = False
+        self._reassignments = 0
 
         # Per-thread progress bookkeeping (read from other threads).
         self._thread_slots: list[_ThreadSlot] = []
@@ -248,6 +256,7 @@ class _Task:
                         total=segment_total,
                         bytes_done=bytes_done,
                         segments_done=slot.segments_done,
+                        retries=segment.retries if segment is not None else 0,
                         speed=speed,
                         error=str(slot.error) if slot.error is not None else None,
                     )
@@ -264,7 +273,53 @@ class _Task:
             elapsed=now - self._started,
             threads=entries,
             timestamp=time.time(),
+            segments=self._segment_details(),
+            redirects=self._redirects,
+            retries=self._retries,
+            resume_bytes=sum(segment.downloaded for segment in self._segments),
+            reassignments=self._reassignments,
+            final_url=self.final_url,
         )
+
+    def _segment_details(self) -> list[dict[str, Any]]:
+        """Return a serialisable per-segment progress list."""
+        details: list[dict[str, Any]] = []
+        for segment in list(self._segments):
+            length = segment.length
+            if length is None:
+                percent = 100.0 if segment.completed else 0.0
+            elif length == 0:
+                percent = 100.0
+            else:
+                percent = round(min(segment.downloaded, length) / length * 100.0, 1)
+            details.append(
+                {
+                    "index": segment.index,
+                    "start": segment.start,
+                    "end": segment.end,
+                    "downloaded": segment.downloaded,
+                    "total": length,
+                    "percent": percent,
+                    "completed": segment.completed,
+                    "retries": segment.retries,
+                    "status": "downloaded" if segment.completed else segment.status,
+                }
+            )
+        return details
+
+    def detail(self) -> dict[str, Any]:
+        """Return a serialisable snapshot including segments and policy."""
+        payload = self.thread_progress().as_dict()
+        payload["policy"] = {
+            "thread_mode": self.cfg.thread_mode,
+            "min_threads": self.cfg.min_threads,
+            "max_threads": self.cfg.max_threads,
+            "stall_timeout_ms": self.cfg.stall_timeout_ms or self.cfg.timeout_ms,
+            "refresh_timeout_ms": self.cfg.refresh_timeout_ms or self.cfg.timeout_ms,
+            "reassign_at": self.cfg.reassign_at,
+        }
+        payload["status_detail"] = self._status
+        return payload
 
     def _set_thread_status(self, slot: _ThreadSlot, status: str) -> None:
         """Update one worker's status under the thread lock."""
@@ -304,6 +359,7 @@ class _Task:
         self.final_url = info.final_url
         self.etag = info.etag
         self.last_modified = info.last_modified
+        self._redirects = info.redirects
         self._total_size = info.size
         self.dest = resolve_dest(self.cfg.dest, self.cfg, self.filename)
         self.filename = self.dest.name
@@ -419,6 +475,25 @@ class _Task:
         chunk = int(self.cfg.chunk_size)
         if size > chunk * self.cfg.max_segments:
             chunk = math.ceil(size / self.cfg.max_segments)
+        if self.cfg.segment_scheduler is not None:
+            try:
+                custom = self.cfg.segment_scheduler(size, chunk, self.cfg.max_segments)
+                ranges = sorted((int(start), int(end)) for start, end in custom)
+                covered = bool(ranges) and ranges[0][0] == 0 and ranges[-1][1] == size - 1
+                contiguous = all(
+                    ranges[index][1] + 1 == ranges[index + 1][0]
+                    for index in range(len(ranges) - 1)
+                )
+                if ranges and covered and contiguous and all(
+                    0 <= start <= end < size for start, end in ranges
+                ):
+                    return [
+                        Segment(index, start, end)
+                        for index, (start, end) in enumerate(ranges)
+                    ]
+                self.log.warning("segment_scheduler returned invalid ranges; using default")
+            except Exception as exc:  # noqa: BLE001 - plugin must not break downloads
+                self.log.warning("segment_scheduler failed (%s); using default", exc)
         count = math.ceil(size / chunk)
         segments: list[Segment] = []
         start = 0
@@ -574,6 +649,11 @@ class _Task:
             if not seg.completed:
                 self._pending.put(seg.index)
         self._active = 0
+        self._auto_reassigned = False
+        self._reassign_event.clear()
+        for seg in self._segments:
+            if not seg.completed:
+                seg.status = "pending"
         self._plan_threads()
         self._samples.clear()
         self._speed = 0.0
@@ -594,6 +674,7 @@ class _Task:
                     break
                 self._cv.wait(timeout=0.1)
             self._tick()
+            self._maybe_reassign()
             if self._cancel_event is not None and self._cancel_event.is_set() and not self._stop.is_set():
                 self._set_error(DownloadCancelled("download cancelled"))
             if self.cfg.thread_mode == "dynamic" and not self._stop.is_set():
@@ -601,6 +682,66 @@ class _Task:
                 if now - last_scale >= self.cfg.scale_interval:
                     best_speed = self._maybe_scale(best_speed)
                     last_scale = now
+
+    def request_reassign(self) -> bool:
+        """Ask the coordinator to redistribute remaining work to more workers."""
+        if self._done or self._stop.is_set():
+            return False
+        self._reassign_event.set()
+        return True
+
+    def _maybe_reassign(self) -> None:
+        """Apply a manual or progress-triggered reassignment policy."""
+        if not self.supports_ranges or self._stop.is_set():
+            return
+        total = self._total_size
+        downloaded = self._downloaded_total()
+        fraction = (downloaded / total) if total else None
+        manual = self._reassign_event.is_set()
+        if not manual:
+            if (
+                self.cfg.reassign_at <= 0
+                or self._auto_reassigned
+                or fraction is None
+                or fraction < self.cfg.reassign_at
+                or self._pending.empty()
+            ):
+                return
+            self._auto_reassigned = True
+        self._reassign_event.clear()
+        reason = "manual" if manual else "progress"
+        requested = self._desired
+        if self.cfg.reassign_func is not None:
+            context = ReassignContext(
+                url=self.url,
+                filename=self.filename,
+                total_size=total,
+                downloaded=downloaded,
+                fraction=fraction,
+                threads=self._desired,
+                reason=reason,
+                config=self.cfg,
+            )
+            try:
+                decision = self.cfg.reassign_func(context)
+                if decision is not None:
+                    requested = max(self.cfg.min_threads, min(self.cfg.max_threads, int(decision)))
+            except Exception as exc:  # noqa: BLE001 - plugin boundary
+                self.log.warning("reassign_func failed: %s", exc)
+        with self._cv:
+            self._desired = max(self.cfg.min_threads, min(self.cfg.max_threads, requested))
+            self._target = max(self._target, self._desired)
+        self._reassignments += 1
+        self.log.info(
+            "Reassigned remaining work at %.1f%% (%s), target=%d threads",
+            (fraction or 0.0) * 100.0,
+            reason,
+            self._desired,
+        )
+        for _ in range(max(0, self._desired - self._active)):
+            if self._pending.empty():
+                break
+            self._spawn_worker()
 
     def _maybe_scale(self, best_speed: float) -> float:
         """Adjust the worker count from measured speed and return the best speed."""
@@ -705,6 +846,7 @@ class _Task:
                 raise DownloadCancelled("download cancelled")
             try:
                 self._status = "downloading"
+                segment.status = "downloading"
                 if slot is not None:
                     self._set_thread_status(slot, "downloading")
                 self._fetch(segment, offset, path)
@@ -720,15 +862,19 @@ class _Task:
                     segment.end = actual - 1 if actual else 0
                     self._total_size = actual
                 segment.completed = True
+                segment.status = "downloaded"
                 self._save_state(force=True)
                 return
             except (DownloadCancelled, RangeNotSupported, SourceChangedError):
+                segment.status = "cancelled"
                 raise
             except Exception as exc:  # noqa: BLE001
                 if not self._is_retryable(exc):
                     raise
                 attempt += 1
                 self._retries += 1
+                segment.retries += 1
+                segment.status = "retrying"
                 if attempt > self.cfg.max_retries:
                     raise RetryLimitExceeded(
                         f"segment {segment.index} failed after {attempt} attempts: {exc}",
@@ -760,6 +906,16 @@ class _Task:
                     offset = 0
                     self._truncate(path, 0)
 
+    def _record_response(self, response: Any) -> None:
+        """Capture the final response URL and the redirect chain."""
+        getter = getattr(response, "geturl", None)
+        final_url = getter() if callable(getter) else None
+        if final_url:
+            self.final_url = str(final_url)
+        chain = tuple(getattr(self._opener, "segpull_redirects", ()) or ())
+        if chain:
+            self._redirects = chain
+
     def _fetch(self, segment: Segment, offset: int, path: Path) -> None:
         """Open the right request and stream the body into the part file."""
         timeout = self.cfg.timeout_ms / 1000.0
@@ -768,6 +924,7 @@ class _Task:
             headers = build_headers(self.cfg)
             url = self._get_url()
             response = open_url(self._opener, url, headers, timeout)
+            self._record_response(response)
             with response:
                 status = getattr(response, "status", None)
                 if status != 200:
@@ -790,6 +947,7 @@ class _Task:
                     f"server returned 416 for segment {segment.index} at offset {offset}"
                 ) from exc
             raise
+        self._record_response(response)
         with response:
             status = getattr(response, "status", None)
             if status == 200:
@@ -832,6 +990,14 @@ class _Task:
         """Copy an HTTP body into the part file, throttling and saving state."""
         read_size = max(1, int(self.cfg.read_size))
         remaining = expected_bytes
+        stall_seconds = (self.cfg.stall_timeout_ms or self.cfg.timeout_ms) / 1000.0
+        try:
+            raw = getattr(getattr(response, "fp", None), "raw", None)
+            sock = getattr(raw, "_sock", None)
+            if sock is not None:
+                sock.settimeout(max(0.05, stall_seconds))
+        except OSError:
+            pass
         mode = "r+b" if path.exists() else "w+b"
         with path.open(mode) as handle:
             handle.seek(offset)
@@ -896,8 +1062,11 @@ class _Task:
                     self.log.info("Using refreshed URL from url_refresher")
                     self.url = str(refreshed)
                     self.final_url = self.url
+        probe_config = self.cfg
+        if self.cfg.refresh_timeout_ms > 0:
+            probe_config = self.cfg.copy(timeout_ms=self.cfg.refresh_timeout_ms)
         try:
-            fresh = probe(self.url, self.cfg, opener=self._opener)
+            fresh = probe(self.url, probe_config, opener=self._opener)
         except Exception as exc:  # noqa: BLE001 - refresh is best effort
             self.log.warning("Could not refresh source URL: %s", exc)
             return
@@ -908,6 +1077,7 @@ class _Task:
         if self.etag and fresh.etag and self._etag_key(fresh.etag) != self._etag_key(self.etag):
             raise SourceChangedError("remote ETag changed while downloading")
         self.final_url = fresh.final_url
+        self._redirects = fresh.redirects or self._redirects
         if fresh.etag:
             self.etag = fresh.etag
         if fresh.last_modified:
@@ -1185,6 +1355,8 @@ class _Task:
             checksum=self._checksum,
             hash_type=self.cfg.hash_type if (self.cfg.verify or self.cfg.expected_hash) else None,
             threads=max(self._max_active, 1),
+            final_url=self.final_url,
+            redirects=self._redirects,
         )
 
     # --------------------------------------------------------------- persistence
@@ -1365,6 +1537,7 @@ class Downloader:
         self._lifecycle_lock = threading.Lock()
         self._active_task: _Task | None = None
         self._last_thread_progress: ThreadProgressSnapshot | None = None
+        self._last_detail: dict[str, Any] | None = None
 
     def download(
         self,
@@ -1393,16 +1566,20 @@ class Downloader:
         with self._lifecycle_lock:
             self._active_task = task
             self._last_thread_progress = None
+            self._last_detail = None
         try:
             return task.run()
         finally:
             try:
                 snapshot = task.thread_progress()
+                detail = task.detail()
             except Exception:  # noqa: BLE001 - never mask the download result
                 snapshot = None
+                detail = None
             with self._lifecycle_lock:
                 if self._active_task is task:
                     self._last_thread_progress = snapshot
+                    self._last_detail = detail
                     self._active_task = None
 
     def thread_progress(self) -> ThreadProgressSnapshot:
@@ -1432,6 +1609,23 @@ class Downloader:
         if last is not None:
             return last
         return ThreadProgressSnapshot()
+
+    def detail(self) -> dict[str, Any]:
+        """Return per-segment detail for the active or most recent download."""
+        with self._lifecycle_lock:
+            task = self._active_task
+            last = self._last_detail
+        if task is not None:
+            return task.detail()
+        if last is not None:
+            return dict(last)
+        return ThreadProgressSnapshot().as_dict()
+
+    def reassign(self) -> bool:
+        """Manually redistribute the active download's remaining segments."""
+        with self._lifecycle_lock:
+            task = self._active_task
+        return task.request_reassign() if task is not None else False
 
     def download_many(self, urls: list[str], **kwargs: Any) -> list[DownloadResult]:
         """Convenience wrapper around :class:`segpull.manager.DownloadManager`."""

@@ -8,7 +8,14 @@ import threading
 import unittest
 from pathlib import Path
 
-from segpull import DownloadConfig, parse_size
+from segpull import (
+    DownloadConfig,
+    Panel,
+    PluginRegistry,
+    ReassignContext,
+    load_plugins,
+    parse_size,
+)
 from segpull._backend import Thread as BackendThread
 from segpull._backend import run_parallel
 from segpull.errors import ConfigError
@@ -266,6 +273,65 @@ class TestBackendEdgeCases(unittest.TestCase):
         worker.join(2.0)
         with self.assertRaises(RuntimeError):
             worker.start()
+
+
+class TestPluginsAndPolicy(unittest.TestCase):
+    """Validate the local plugin registry and policy configuration."""
+
+    def test_load_plugin_module(self) -> None:
+        """A .py plugin can register strategies, schedulers and panels."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "sample_plugin.py"
+            path.write_text(
+                "def strategy(ctx):\n"
+                "    return min(ctx.threads, 4)\n\n"
+                "def scheduler(size, chunk, maximum):\n"
+                "    return [(0, max(0, size - 1))]\n\n"
+                "from segpull import Panel\n\n"
+                "def register(registry):\n"
+                "    registry.register_strategy('sample', strategy)\n"
+                "    registry.register_scheduler('whole', scheduler)\n"
+                "    registry.register_panel(Panel('demo', 'Demo', ('progress',)))\n",
+                encoding="utf-8",
+            )
+            registry = load_plugins([tmp])
+        self.assertEqual(registry.as_dict()["strategies"], ["sample"])
+        self.assertEqual(registry.as_dict()["schedulers"], ["whole"])
+        self.assertEqual(registry.as_dict()["panels"][0]["title"], "Demo")
+        config = registry.apply_to(DownloadConfig(), strategy="sample", scheduler="whole")
+        self.assertIsNotNone(config.reassign_func)
+        self.assertIsNotNone(config.segment_scheduler)
+
+    def test_plugin_errors_are_isolated(self) -> None:
+        """A broken plugin is skipped, not fatal to startup."""
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "broken.py").write_text("raise RuntimeError('boom')\n", encoding="utf-8")
+            registry = load_plugins([tmp])
+        self.assertEqual(registry.strategies, {})
+
+    def test_registry_rejects_unknown_selection(self) -> None:
+        """Selecting an unregistered plugin surfaces a helpful error."""
+        registry = PluginRegistry()
+        with self.assertRaises(KeyError):
+            registry.apply_to(DownloadConfig(), strategy="missing")
+
+    def test_reassign_context_validation(self) -> None:
+        """Reassignment thresholds must be fractions and timeouts non-negative."""
+        with self.assertRaises(ConfigError):
+            DownloadConfig(reassign_at=1.5)
+        with self.assertRaises(ConfigError):
+            DownloadConfig(stall_timeout_ms=-1)
+        context = ReassignContext(
+            url="https://x.test/a",
+            filename="a",
+            total_size=100,
+            downloaded=50,
+            fraction=0.5,
+            threads=2,
+            reason="test",
+            config=DownloadConfig(),
+        )
+        self.assertEqual(context.fraction, 0.5)
 
 
 if __name__ == "__main__":
