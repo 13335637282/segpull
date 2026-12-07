@@ -19,15 +19,21 @@ from .downloader import Downloader
 from .errors import (
     ChecksumMismatchError,
     ConfigError,
+    DiskSpaceInsufficientError,
     DownloadCancelled,
     DownloadFailedError,
+    ErrorCode,
     FastDLError,
     FastDownloaderError,
-    SegpullError,
     IncompleteDownloadError,
+    InvalidRateLimitError,
+    NetworkTimeoutError,
+    PartsDirCreateError,
+    PartsDirOccupiedError,
     ProbeError,
     RangeNotSupported,
     RetryLimitExceeded,
+    SegpullError,
     SourceChangedError,
 )
 from .manager import DownloadManager
@@ -44,7 +50,7 @@ from .progress import (
 )
 from .result import DownloadResult
 
-__version__ = "0.2.1"
+__version__ = "0.2.2"
 
 
 def download(
@@ -54,6 +60,7 @@ def download(
     config: DownloadConfig | None = None,
     progress: Callable[[ProgressInfo], None] | None = None,
     expected_hash: str | None = None,
+    on_error: Callable[[SegpullError], Any] | None = None,
     **overrides: Any,
 ) -> DownloadResult:
     """
@@ -65,6 +72,7 @@ def download(
         config (DownloadConfig | None, optional): 下载配置对象。English: download configuration object. 默认：``None``；default: ``None``.
         progress (Callable[[ProgressInfo], None] | None, optional): 进度回调，接收 ProgressInfo。English: progress callback receiving a ProgressInfo. 默认：``None``；default: ``None``.
         expected_hash (str | None, optional): 期望的校验值；为空时不校验。English: expected checksum; empty disables verification. 默认：``None``；default: ``None``.
+        on_error (Callable[[SegpullError], Any] | None, optional): 自定义错误处理；返回 True 或 DownloadResult 可抑制抛错。English: custom error handler; return True or a DownloadResult to suppress the raise. 默认：``None``；default: ``None``.
         **overrides (Any, optional): 覆盖 DownloadConfig 字段的额外参数。English: extra DownloadConfig field overrides. 默认：空字典；default: empty mapping.
     """
 
@@ -73,6 +81,7 @@ def download(
         dest,
         progress=progress,
         expected_hash=expected_hash,
+        on_error=on_error,
         **overrides,
     )
 
@@ -124,9 +133,15 @@ __all__ = [
     "format_speed",
     "format_eta",
     "SegpullError",
+    "ErrorCode",
     "FastDownloaderError",
     "FastDLError",
     "ConfigError",
+    "InvalidRateLimitError",
+    "PartsDirOccupiedError",
+    "PartsDirCreateError",
+    "DiskSpaceInsufficientError",
+    "NetworkTimeoutError",
     "ProbeError",
     "RangeNotSupported",
     "SourceChangedError",

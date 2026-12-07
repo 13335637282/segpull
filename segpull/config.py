@@ -22,7 +22,7 @@ try:  # Python 3.11+
 except ModuleNotFoundError:  # pragma: no cover - only for old interpreters
     tomllib: Any = None  # type: ignore[assignment]
 
-from .errors import ConfigError
+from .errors import ConfigError, InvalidRateLimitError, SegpullError
 
 DEFAULT_TIMEOUT_MS: int = 3000
 DEFAULT_CHUNK_SIZE: int = 4 * 1024 * 1024
@@ -176,7 +176,7 @@ class DownloadConfig:
     rate_limit: Optional[int] = None
     """Bytes per second shared by this file's workers. ``None``/``0`` = unlimited."""
     headers: Dict[str, str] = field(default_factory=dict)
-    user_agent: str = "segpull/0.2.1"
+    user_agent: str = "segpull/0.2.2"
     proxy: Optional[str] = None
     verify_tls: bool = True
     url_refresher: Optional[Callable[[str], str]] = None
@@ -212,6 +212,9 @@ class DownloadConfig:
 
     cancel_event: Optional[threading.Event] = None
 
+    on_error: Optional[Callable[[SegpullError], Any]] = None
+    """Optional custom error handler; return True or a DownloadResult to suppress the raise."""
+
     def __post_init__(self) -> None:
         """Coerce and validate every field of a freshly built config."""
         for name in ("dest", "part_dir", "download_dir", "log_file"):
@@ -227,7 +230,7 @@ class DownloadConfig:
             raise ConfigError("thread_rule must be callable")
         if self.url_refresher is not None and not callable(self.url_refresher):
             raise ConfigError("url_refresher must be callable")
-        for callback_name in ("reassign_func", "segment_scheduler"):
+        for callback_name in ("reassign_func", "segment_scheduler", "on_error"):
             callback = getattr(self, callback_name)
             if callback is not None and not callable(callback):
                 raise ConfigError(f"{callback_name} must be callable")
@@ -289,10 +292,25 @@ class DownloadConfig:
             raise ConfigError("retry_jitter must be between 0 and 1")
 
         if self.rate_limit is not None:
-            if isinstance(self.rate_limit, str):
-                self.rate_limit = parse_size(self.rate_limit, field_name="rate_limit")
-            self.rate_limit = int(self.rate_limit)
-            if self.rate_limit <= 0:
+            if isinstance(self.rate_limit, bool):
+                raise InvalidRateLimitError(
+                    "rate_limit must be a positive byte rate or 0/None for unlimited",
+                    details={"value": self.rate_limit},
+                )
+            try:
+                if isinstance(self.rate_limit, str):
+                    self.rate_limit = parse_size(self.rate_limit, field_name="rate_limit")
+                self.rate_limit = int(self.rate_limit)
+            except (ConfigError, TypeError, ValueError) as exc:
+                raise InvalidRateLimitError(
+                    f"invalid rate_limit {self.rate_limit!r}: {exc}",
+                    details={"value": self.rate_limit},
+                ) from exc
+            if self.rate_limit < 0:
+                raise InvalidRateLimitError(
+                    f"rate_limit must be >= 0, got {self.rate_limit}", details={"value": self.rate_limit}
+                )
+            if self.rate_limit == 0:
                 self.rate_limit = None
 
         for name in ("overwrite", "skip_existing", "verify", "resume", "delete_parts",

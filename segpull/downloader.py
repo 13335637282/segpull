@@ -23,13 +23,18 @@ from ._backend import Thread as WorkerThread
 from .config import DownloadConfig, ThreadContext
 from .errors import (
     ChecksumMismatchError,
+    DiskSpaceInsufficientError,
     DownloadCancelled,
     DownloadFailedError,
-    SegpullError,
+    ErrorCode,
     IncompleteDownloadError,
+    NetworkTimeoutError,
+    PartsDirCreateError,
+    PartsDirOccupiedError,
     ProbeError,
     RangeNotSupported,
     RetryLimitExceeded,
+    SegpullError,
     SourceChangedError,
 )
 from .limiter import RateLimiter
@@ -62,6 +67,65 @@ _READ_CHUNK: int = 256 * 1024
 _MERGE_CHUNK: int = 1024 * 1024
 _FATAL_ERRNOS: set[int] = {errno.ENOSPC, errno.EDQUOT, errno.EROFS, errno.EACCES, errno.EPERM}
 _RETRY_WINDOW_SECONDS: float = 60.0
+
+
+def _looks_like_timeout(exc: BaseException) -> bool:
+    """
+    Return whether an exception message or cause looks like a network timeout.
+
+    Args:
+        exc (BaseException): 捕获到的异常对象。English: captured exception object.
+    """
+    if is_timeout_error(exc):
+        return True
+    text = str(exc).lower()
+    return "timed out" in text or "timeout" in text
+
+
+def _call_error_handler(
+    handler: Callable[[SegpullError], Any] | None,
+    error: SegpullError,
+    *,
+    url: str,
+    dest: Path | None = None,
+    retries: int = 0,
+    elapsed: float = 0.0,
+    final_url: str = "",
+    redirects: tuple[str, ...] = (),
+) -> DownloadResult | None:
+    """
+    Invoke an optional ``on_error`` handler and normalise its return value.
+
+    Args:
+        handler (Callable[[SegpullError], Any] | None): 用户错误回调。English: user error callback.
+        error (SegpullError): 已归一化的 segpull 错误。English: normalised segpull error.
+        url (str): 下载地址。English: download URL.
+        dest (Path | None, optional): 目标路径。English: destination path. 默认：``None``；default: ``None``.
+        retries (int, optional): 已重试次数。English: retry count. 默认：``0``；default: ``0``.
+        elapsed (float, optional): 已用秒数。English: elapsed seconds. 默认：``0.0``；default: ``0.0``.
+        final_url (str, optional): 最终 URL。English: final URL. 默认：``''``；default: ``''``.
+        redirects (tuple[str, ...], optional): 重定向链。English: redirect chain. 默认：空元组；default: empty tuple.
+
+    Returns:
+        DownloadResult | None: 回调返回的结果；``None`` 表示继续抛出。English: handled result, or ``None`` to re-raise.
+    """
+    if handler is None:
+        return None
+    outcome = handler(error)
+    if isinstance(outcome, DownloadResult):
+        return outcome
+    if outcome is True:
+        return DownloadResult(
+            url=url,
+            path=dest,
+            size=0,
+            elapsed=elapsed,
+            retries=retries,
+            error=error,
+            final_url=final_url,
+            redirects=redirects,
+        )
+    return None
 
 
 @dataclass
@@ -204,7 +268,20 @@ class _Task:
             self._status = "cancelled" if isinstance(error, DownloadCancelled) else "error"
             self._emit(force=True, error=error)
             self.log.error("Download failed: %s (%s)", self.url, error)
-            if isinstance(error, DownloadCancelled) or isinstance(error, SegpullError):
+            assert isinstance(error, SegpullError)
+            handled = _call_error_handler(
+                self.cfg.on_error,
+                error,
+                url=self.url,
+                dest=self.dest,
+                retries=self._retries,
+                elapsed=time.monotonic() - self._started,
+                final_url=self.final_url,
+                redirects=self._redirects,
+            )
+            if handled is not None:
+                return handled
+            if isinstance(error, DownloadCancelled):
                 raise error from None
             raise error from exc
 
@@ -417,20 +494,26 @@ class _Task:
             except FileNotFoundError:
                 pass
 
-        self.dest.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            self.dest.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise DownloadFailedError(
+                f"cannot create destination directory {self.dest.parent}: {exc}",
+                url=self.url,
+                cause=exc,
+            ) from exc
         if self.cfg.part_dir is not None:
             self._part_dir = Path(self.cfg.part_dir)
             self._part_dir_is_default = False
         else:
             self._part_dir = self.dest.parent / f".{self.dest.name}.parts"
             self._part_dir_is_default = True
-        self._part_dir.mkdir(parents=True, exist_ok=True)
-        if not self._part_dir.is_dir():
-            raise SegpullError(f"part_dir is not a directory: {self._part_dir}")
+        self._prepare_part_dir()
         self._state_file = state_path(self._part_dir, self.filename)
 
         self._segments = self._plan_segments()
         self._load_or_reset_resume()
+        self._ensure_disk_space()
         self._plan_threads()
         self._save_state(force=True)
         self.log.info(
@@ -439,6 +522,72 @@ class _Task:
             self._desired,
             self._part_dir,
         )
+
+    def _prepare_part_dir(self) -> None:
+        """Create the parts directory, translating occupancy/permission errors."""
+        assert self._part_dir is not None
+        path = self._part_dir
+        try:
+            if path.exists() and not path.is_dir():
+                raise PartsDirOccupiedError(
+                    f"parts path is occupied by a non-directory: {path}",
+                    path=str(path),
+                )
+            path.mkdir(parents=True, exist_ok=True)
+        except PartsDirOccupiedError:
+            raise
+        except FileExistsError as exc:
+            raise PartsDirOccupiedError(
+                f"parts path is occupied: {path}",
+                path=str(path),
+            ) from exc
+        except OSError as exc:
+            if exc.errno in (errno.ENOSPC, errno.EDQUOT):
+                raise DiskSpaceInsufficientError(
+                    0,
+                    0,
+                    path=str(path),
+                    message=f"no space left while creating parts directory {path}: {exc}",
+                    details={"errno": exc.errno, "error": str(exc)},
+                ) from exc
+            if path.exists() and not path.is_dir():
+                raise PartsDirOccupiedError(
+                    f"parts path is occupied: {path}",
+                    path=str(path),
+                ) from exc
+            raise PartsDirCreateError(
+                f"cannot create parts directory {path}: {exc}",
+                path=str(path),
+                details={"errno": exc.errno, "error": str(exc)},
+            ) from exc
+        if not path.is_dir():
+            raise PartsDirOccupiedError(
+                f"parts path is not a directory: {path}",
+                path=str(path),
+            )
+
+    def _ensure_disk_space(self) -> None:
+        """Fail early when known remaining bytes exceed the parts filesystem free space."""
+        if self._part_dir is None or self._total_size is None:
+            return
+        remaining = self._total_size
+        for segment in self._segments:
+            length = segment.length
+            if length is not None:
+                remaining -= min(segment.downloaded, length)
+        remaining = max(0, remaining)
+        if remaining == 0:
+            return
+        try:
+            free = shutil.disk_usage(self._part_dir).free
+        except OSError:
+            return
+        if remaining > free:
+            raise DiskSpaceInsufficientError(
+                remaining,
+                free,
+                path=str(self._part_dir),
+            )
 
     def _probe_with_retry(self) -> SourceInfo:
         """Probe with bounded backoff until it succeeds, fails or is cancelled."""
@@ -1587,17 +1736,47 @@ class _Task:
                 self._error = exc
         self._stop.set()
 
-    def _finalize_error(self, exc: BaseException) -> BaseException:
+    def _finalize_error(self, exc: BaseException) -> SegpullError:
         """
-        Wrap a failure, keep or discard parts, and return the surfaced error.
+        Normalise a failure, keep or discard parts, and return the surfaced error.
 
         Args:
             exc (BaseException): 捕获到的异常对象。English: captured exception object.
         """
         if isinstance(exc, SegpullError):
-            error: BaseException = exc
+            error: SegpullError = exc
+            if isinstance(exc, ProbeError) and _looks_like_timeout(exc):
+                error = NetworkTimeoutError(
+                    f"timed out while probing {self.url}: {exc.message}",
+                    url=self.url,
+                )
+            elif (
+                isinstance(exc, RetryLimitExceeded)
+                and exc.cause is not None
+                and _looks_like_timeout(exc.cause)
+            ):
+                error = NetworkTimeoutError(
+                    f"network timed out after {exc.attempts} attempts for {self.url}: "
+                    f"{exc.cause}",
+                    url=self.url,
+                )
+        elif is_timeout_error(exc):
+            error = NetworkTimeoutError(
+                f"network operation timed out for {self.url}: {exc}",
+                url=self.url,
+            )
+        elif isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT):
+            error = DiskSpaceInsufficientError(
+                0,
+                0,
+                path=str(self._part_dir) if self._part_dir else None,
+                message=f"disk full while writing {self.dest}: {exc}",
+                details={"errno": exc.errno, "error": str(exc)},
+            )
         else:
-            error = DownloadFailedError(f"{self.url}: {exc}", url=self.url, cause=exc)
+            error = DownloadFailedError(
+                f"{self.url}: {exc!s}", url=self.url, cause=exc
+            )
         self._cleanup_tmp()
         if self.cfg.keep_parts_on_error and not isinstance(error, ChecksumMismatchError):
             self._save_state(force=True)
@@ -1734,6 +1913,7 @@ class Downloader:
         *,
         progress: Callable[[ProgressInfo], None] | None = None,
         expected_hash: str | None = None,
+        on_error: Callable[[SegpullError], Any] | None = None,
         **overrides: Any,
     ) -> DownloadResult:
         """
@@ -1747,6 +1927,7 @@ class Downloader:
             dest (str | Path | None, optional): 目标文件或目录；为空时使用默认目录。English: destination file or directory; defaults to the configured directory. 默认：``None``；default: ``None``.
             progress (Callable[[ProgressInfo], None] | None, optional): 进度回调，接收 ProgressInfo。English: progress callback receiving a ProgressInfo. 默认：``None``；default: ``None``.
             expected_hash (str | None, optional): 期望的校验值；为空时不校验。English: expected checksum; empty disables verification. 默认：``None``；default: ``None``.
+            on_error (Callable[[SegpullError], Any] | None, optional): 自定义错误处理；返回 True 或 DownloadResult 表示已处理。English: custom error handler; return True or a DownloadResult to suppress the raise. 默认：``None``；default: ``None``.
             **overrides (Any, optional): 覆盖 DownloadConfig 字段的额外参数。English: extra DownloadConfig field overrides. 默认：空字典；default: empty mapping.
         """
 
@@ -1757,7 +1938,21 @@ class Downloader:
             changes["progress_callback"] = progress
         if expected_hash is not None:
             changes["expected_hash"] = expected_hash
-        config = self.config.copy(**changes) if changes else self.config
+        if on_error is not None:
+            changes["on_error"] = on_error
+        try:
+            config = self.config.copy(**changes) if changes else self.config
+        except SegpullError as exc:
+            handler = on_error if callable(on_error) else self.config.on_error
+            handled = _call_error_handler(
+                handler,
+                exc,
+                url=url,
+                dest=Path(dest) if dest is not None else None,
+            )
+            if handled is not None:
+                return handled
+            raise
         task = _Task(url, config)
         with self._lifecycle_lock:
             self._active_task = task

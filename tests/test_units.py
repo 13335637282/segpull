@@ -11,10 +11,17 @@ from pathlib import Path
 from unittest.mock import patch
 
 from segpull import (
+    ChecksumMismatchError,
+    DiskSpaceInsufficientError,
     DownloadConfig,
+    ErrorCode,
+    InvalidRateLimitError,
     Panel,
+    PartsDirCreateError,
+    PartsDirOccupiedError,
     PluginRegistry,
     ReassignContext,
+    SegpullError,
     load_plugins,
     parse_size,
 )
@@ -165,6 +172,46 @@ class TestConfigValidation(unittest.TestCase):
             with self.subTest(value=value):
                 with self.assertRaises(ConfigError):
                     parse_size(value)
+
+    def test_invalid_rate_limit_has_specific_code(self) -> None:
+        for value in (-1, "nonsense", True):
+            with self.subTest(value=value):
+                with self.assertRaises(InvalidRateLimitError) as caught:
+                    DownloadConfig(rate_limit=value)
+                self.assertEqual(caught.exception.code, ErrorCode.INVALID_RATE_LIMIT)
+                self.assertTrue(caught.exception.hint)
+
+
+class TestErrorCodes(unittest.TestCase):
+    def test_structured_error_has_code_hint_and_dict(self) -> None:
+        error = ChecksumMismatchError("a" * 64, "b" * 64)
+        self.assertIn("[SEGPULL_CHECKSUM_MISMATCH]", str(error))
+        self.assertIn("处理建议", str(error))
+        payload = error.to_dict()
+        self.assertEqual(payload["code"], ErrorCode.CHECKSUM_MISMATCH)
+        self.assertEqual(payload["details"]["algorithm"], "sha256")
+
+    def test_path_and_disk_errors_have_actionable_codes(self) -> None:
+        occupied = PartsDirOccupiedError("busy", path="C:/parts")
+        self.assertEqual(occupied.code, ErrorCode.PARTS_DIR_OCCUPIED)
+        self.assertEqual(occupied.path, "C:/parts")
+        create = PartsDirCreateError("denied", path="C:/parts")
+        self.assertEqual(create.code, ErrorCode.PARTS_DIR_CREATE_FAILED)
+        disk = DiskSpaceInsufficientError(100, 10, path="C:/parts")
+        self.assertEqual(disk.code, ErrorCode.DISK_SPACE_INSUFFICIENT)
+        self.assertIn("need 100 bytes", disk.message)
+        self.assertEqual(disk.details["available"], 10)
+
+    def test_base_error_to_dict_is_stable(self) -> None:
+        error = SegpullError("boom", code=ErrorCode.DOWNLOAD_FAILED, hint="retry")
+        self.assertEqual(error.to_dict()["code"], ErrorCode.DOWNLOAD_FAILED)
+        self.assertEqual(error.to_dict()["hint"], "retry")
+
+    def test_timeout_is_normalised_to_network_code(self) -> None:
+        task = _Task("https://example.com/file", DownloadConfig())
+        error = task._finalize_error(TimeoutError("timed out"))
+        self.assertEqual(error.code, ErrorCode.NETWORK_TIMEOUT)
+        self.assertIn("timed out", error.message)
 
 
 class TestStateHelpers(unittest.TestCase):

@@ -21,15 +21,19 @@ from contextlib import redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from segpull import (
     ChecksumMismatchError,
+    DiskSpaceInsufficientError,
     DownloadCancelled,
     DownloadConfig,
     Downloader,
     DownloadManager,
     HAS_NATIVE,
+    PartsDirOccupiedError,
+    SegpullError,
     backend_info,
     backend_name,
     download,
@@ -384,6 +388,50 @@ class TestDownload(ServerCase):
         part_dir = dest.parent / f".{dest.name}.parts"
         self.assertFalse(any(part_dir.glob(f"{dest.name}.part-*")))
         self.assertFalse(state_path(part_dir, dest.name).exists())
+
+    def test_checksum_error_can_be_handled_by_callback(self) -> None:
+        seen: list[SegpullError] = []
+
+        def handler(error: SegpullError) -> bool:
+            seen.append(error)
+            return True
+
+        dest = self.tmp / "handled.bin"
+        result = download(
+            f"{self.base}/data.bin",
+            dest,
+            config=self.config(threads=2),
+            expected_hash="0" * 64,
+            on_error=handler,
+        )
+        self.assertFalse(result.success)
+        self.assertEqual(len(seen), 1)
+        self.assertIsInstance(seen[0], ChecksumMismatchError)
+        self.assertEqual(result.error, seen[0])
+        self.assertFalse(dest.exists())
+
+    def test_occupied_parts_path_has_specific_error(self) -> None:
+        occupied = self.tmp / "occupied-parts"
+        occupied.write_text("not a directory", encoding="utf-8")
+        with self.assertRaises(PartsDirOccupiedError) as caught:
+            download(
+                f"{self.base}/data.bin",
+                self.tmp / "occupied.bin",
+                config=self.config(part_dir=occupied),
+            )
+        self.assertEqual(str(caught.exception.code), "SEGPULL_PARTS_DIR_OCCUPIED")
+
+    def test_disk_space_is_checked_before_download(self) -> None:
+        with mock.patch(
+            "segpull.downloader.shutil.disk_usage",
+            return_value=SimpleNamespace(free=1, used=0, total=1),
+        ):
+            with self.assertRaises(DiskSpaceInsufficientError):
+                download(
+                    f"{self.base}/data.bin",
+                    self.tmp / "no-space.bin",
+                    config=self.config(threads=2),
+                )
 
     def test_empty_file(self) -> None:
         dest = self.tmp / "empty.bin"

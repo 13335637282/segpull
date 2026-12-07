@@ -11,7 +11,7 @@
 
 ## 安装
 
-从 PyPI 安装（当前版本 `0.2.1`）：
+从 PyPI 安装（当前版本 `0.2.2`）：
 
 ```bash
 pip install segpull
@@ -119,7 +119,7 @@ from rich.progress import (
     BarColumn, DownloadColumn, Progress, TaskProgressColumn,
     TextColumn, TimeRemainingColumn, TransferSpeedColumn,
 )
-from segpull import DownloadConfig, ProgressInfo, download
+from segpull import DownloadConfig, ProgressInfo, SegpullError, download
 
 URL = (
     "https://github.com/official-stockfish/Stockfish/releases/download/"
@@ -155,7 +155,19 @@ with Progress(
             description=info.filename or "stockfish",
         )
 
-    result = download(URL, archive, config=config, progress=on_progress)
+    def report_error(error: SegpullError) -> bool:
+        # 默认策略是抛出；这里只打印结构化信息，然后返回 False 继续抛出。
+        print(f"[{error.code}] {error.message}")
+        print(f"  处理建议：{error.hint}")
+        return False
+
+    result = download(
+        URL,
+        archive,
+        config=config,
+        progress=on_progress,
+        on_error=report_error,
+    )
     progress.update(task, total=result.size, completed=result.size)
 
 # 解压时拒绝 ../ 路径穿越；示例中只接受 .zip/.tar
@@ -170,6 +182,7 @@ print("Stockfish ready:", exe)
 - **先探测再下载**：`download()` 会先发 HEAD/`Range: bytes=0-0`，得到文件大小和是否支持分段；不支持 Range 时自动回退单流。
 - **分片落盘**：分片写到 `engines/.stockfish_download.zip.parts/stockfish_download.zip.part-1`、`.part-2`……不会把 77 MB 全部读进内存；中断后重跑会从已有分片续传。
 - **进度与日志分离**：`log_console=False` 避免日志和 rich 进度条互相覆盖；回调里只做 UI 更新。
+- **结构化错误**：`on_error` 收到带稳定错误码和建议的 `SegpullError`；返回 `False` 继续抛出，返回 `True` 或 `DownloadResult` 则交给调用方处理。启动器可据此提示“磁盘不足”或“分片目录被占用”。
 - **慢网络参数**：默认 `timeout_ms=3000` 适合正常网络；这个案例把单次读超时放宽到 60 秒，并取消绝对重试次数上限，改用 `retry_limit_per_minute=30` 的滑动窗口限速，长时间慢速下载不会因为“总重试次数用完”而失败。
 - **安全解压**：不要直接 `extractall()` 下载来的压缩包；案例会检查每个成员解析后的路径是否仍在目标目录内，并拒绝 tar 软链接。
 - **旧 Python 的 TLS 兼容**：Python 3.11.0 自带的 OpenSSL 对 GitHub 新证书链可能报 `Missing Subject Key Identifier`。案例先用 `verify_tls=True`，只在确认是证书链兼容问题后显式降级并打印警告；生产环境应优先升级 Python，而不是长期关闭校验。
@@ -267,6 +280,36 @@ download(
     url_refresher=refresh,
 )
 ```
+
+## 错误码与自定义错误处理
+
+默认行为是抛出 `SegpullError` 子类，异常对象带 `code`、`message`、`hint` 和 `details`；`str(error)` 会同时显示错误码和处理建议，`error.to_dict()` 可直接写入日志或 API 响应。
+
+| 场景 | 错误码 | 默认处理建议 |
+| --- | --- | --- |
+| parts 目录被文件占用 | `SEGPULL_PARTS_DIR_OCCUPIED` | 关闭占用程序，或换 `part_dir` |
+| parts 目录创建失败 | `SEGPULL_PARTS_DIR_CREATE_FAILED` | 检查权限、父目录和杀毒软件 |
+| 剩余空间不足 | `SEGPULL_DISK_SPACE_INSUFFICIENT` | 清理磁盘或换目录；分片可续传 |
+| 校验失败 | `SEGPULL_CHECKSUM_MISMATCH` | 核对 `expected_hash`/`hash_type` 后重下 |
+| 网络超时 | `SEGPULL_NETWORK_TIMEOUT` | 调大 `timeout_ms`，降低线程数 |
+| 限速配置非法 | `SEGPULL_INVALID_RATE_LIMIT` | 使用正整数或 `"2M"`；0 表示不限速 |
+
+```python
+from segpull import DownloadResult, ErrorCode, SegpullError, download
+
+def handle_error(error: SegpullError) -> bool:
+    print(error.code, error.message, error.hint)
+    if error.code == ErrorCode.PARTS_DIR_OCCUPIED:
+        notify_user("请关闭占用分片目录的程序")
+    return False  # False/None：继续抛出；True 或 DownloadResult：由调用方接管
+
+try:
+    download(url, "downloads/big.bin", on_error=handle_error)
+except SegpullError as exc:
+    print("下载失败", exc.code, exc.to_dict()["details"])
+```
+
+`on_error` 也可以放在 `DownloadConfig` 里作为默认策略；单次 `download(..., on_error=...)` 优先。批量下载时每个任务独立回调，`on_error` 返回 `True` 会生成一个带 `error` 的失败 `DownloadResult`，不会中断其他文件。
 
 ## 卡顿、重分配与自定义策略
 
@@ -543,7 +586,7 @@ python -m unittest discover -s tests -v
 
 测试不依赖 pytest，使用本地 `ThreadingHTTPServer`，覆盖多线程、Range 回退、重定向、校验失败、断点续传、超时重试、过期链接刷新、限速、动态线程、批量隔离、CLI、原生/回退后端等场景。
 
-当前共 **70 个测试**：
+当前共 **78 个测试**：
 
 - `tests/test_segpull.py`：端到端下载、批量并发、CLI 和原生后端测试。
 - `tests/test_units.py`：文件名/头解析、配置校验、每分钟重试窗口、状态读写、进度格式化和后端边界测试。
@@ -559,8 +602,8 @@ python -m unittest discover -s tests -v
 原生后端与纯 Python 回退必须都验证：
 
 ```text
-原生：Ran 70 tests ... OK
-回退：Ran 68 tests ... OK (skipped=2)
+原生：Ran 78 tests ... OK
+回退：Ran 76 tests ... OK (skipped=2)
 ```
 
 Windows 下临时移走 `.pyd`、验证后再移回的命令见 [AGENTS.md](AGENTS.md#强制验证纯-python-回退)。
