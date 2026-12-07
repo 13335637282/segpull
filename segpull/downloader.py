@@ -109,7 +109,13 @@ class _Task:
     """One download job. A new instance is created for every call."""
 
     def __init__(self, url: str, config: DownloadConfig) -> None:
-        """Initialise per-download state, workers and progress bookkeeping."""
+        """
+        Initialise per-download state, workers and progress bookkeeping.
+
+        Args:
+            url (str): 下载地址。English: download URL.
+            config (DownloadConfig): 下载配置对象。English: download configuration object.
+        """
         self.url = url
         self.cfg = config
         self.log = get_logger("download")
@@ -322,19 +328,37 @@ class _Task:
         return payload
 
     def _set_thread_status(self, slot: _ThreadSlot, status: str) -> None:
-        """Update one worker's status under the thread lock."""
+        """
+        Update one worker's status under the thread lock.
+
+        Args:
+            slot (_ThreadSlot): 线程进度槽位。English: per-thread progress slot.
+            status (str): 任务或线程状态。English: job or thread status.
+        """
         with self._threads_lock:
             slot.status = status
 
     def _begin_thread_segment(self, slot: _ThreadSlot, segment: Segment) -> None:
-        """Attach a segment to a worker and mark it downloading."""
+        """
+        Attach a segment to a worker and mark it downloading.
+
+        Args:
+            slot (_ThreadSlot): 线程进度槽位。English: per-thread progress slot.
+            segment (Segment): 下载分片对象。English: download segment object.
+        """
         with self._threads_lock:
             slot.segment = segment
             slot.status = "downloading"
             slot.error = None
 
     def _end_thread_segment(self, slot: _ThreadSlot, segment: Segment) -> None:
-        """Detach a finished segment and account for its bytes."""
+        """
+        Detach a finished segment and account for its bytes.
+
+        Args:
+            slot (_ThreadSlot): 线程进度槽位。English: per-thread progress slot.
+            segment (Segment): 下载分片对象。English: download segment object.
+        """
         with self._threads_lock:
             if segment.completed:
                 length = segment.length
@@ -344,7 +368,13 @@ class _Task:
             slot.status = "waiting"
 
     def _mark_thread_error(self, slot: _ThreadSlot, error: BaseException) -> None:
-        """Record a worker failure and mark it cancelled or errored."""
+        """
+        Record a worker failure and mark it cancelled or errored.
+
+        Args:
+            slot (_ThreadSlot): 线程进度槽位。English: per-thread progress slot.
+            error (BaseException): 错误对象；为空表示无错误。English: error object; empty means no error.
+        """
         with self._threads_lock:
             slot.error = error
             slot.status = "cancelled" if isinstance(error, DownloadCancelled) else "error"
@@ -525,7 +555,12 @@ class _Task:
             self._clear_parts()
 
     def _state_compatible(self, state: dict[str, Any]) -> bool:
-        """Return whether a persisted state matches this source and plan."""
+        """
+        Return whether a persisted state matches this source and plan.
+
+        Args:
+            state (dict[str, Any]): 断点续传状态字典。English: resume state mapping.
+        """
         if self.dest is None or self.info is None:
             return False
         if state.get("filename") != self.filename:
@@ -559,7 +594,12 @@ class _Task:
         return True
 
     def _apply_state(self, state: dict[str, Any]) -> None:
-        """Seed each segment's progress from its existing part file size."""
+        """
+        Seed each segment's progress from its existing part file size.
+
+        Args:
+            state (dict[str, Any]): 断点续传状态字典。English: resume state mapping.
+        """
         assert self._part_dir is not None
         for seg, stored in zip(self._segments, state.get("segments", [])):
             path = part_path(self._part_dir, self.filename, seg.index)
@@ -744,7 +784,12 @@ class _Task:
             self._spawn_worker()
 
     def _maybe_scale(self, best_speed: float) -> float:
-        """Adjust the worker count from measured speed and return the best speed."""
+        """
+        Adjust the worker count from measured speed and return the best speed.
+
+        Args:
+            best_speed (float): 当前观察到的最佳速度（字节/秒）。English: best observed speed in bytes per second.
+        """
         speed = self._speed
         if self._desired > self.cfg.min_threads and speed < best_speed * 0.7:
             with self._cv:
@@ -786,7 +831,12 @@ class _Task:
             self._workers.append(thread)
 
     def _worker_main(self, name: str | None = None) -> None:
-        """Consume pending segments, reporting progress and errors for one worker."""
+        """
+        Consume pending segments, reporting progress and errors for one worker.
+
+        Args:
+            name (str | None, optional): 名称。English: name. 默认：``None``；default: ``None``.
+        """
         current = threading.current_thread()
         slot = _ThreadSlot(
             name=name or current.name,
@@ -830,7 +880,13 @@ class _Task:
             return self._active > self._desired
 
     def _download_segment(self, segment: Segment, slot: _ThreadSlot | None = None) -> None:
-        """Fetch one segment into its part file, retrying transient failures."""
+        """
+        Fetch one segment into its part file, retrying transient failures.
+
+        Args:
+            segment (Segment): 下载分片对象。English: download segment object.
+            slot (_ThreadSlot | None, optional): 线程进度槽位。English: per-thread progress slot. 默认：``None``；default: ``None``.
+        """
         assert self._part_dir is not None
         path = part_path(self._part_dir, self.filename, segment.index)
         length = segment.length
@@ -907,7 +963,12 @@ class _Task:
                     self._truncate(path, 0)
 
     def _record_response(self, response: Any) -> None:
-        """Capture the final response URL and the redirect chain."""
+        """
+        Capture the final response URL and the redirect chain.
+
+        Args:
+            response (Any): HTTP 响应对象。English: HTTP response object.
+        """
         getter = getattr(response, "geturl", None)
         final_url = getter() if callable(getter) else None
         if final_url:
@@ -917,7 +978,14 @@ class _Task:
             self._redirects = chain
 
     def _fetch(self, segment: Segment, offset: int, path: Path) -> None:
-        """Open the right request and stream the body into the part file."""
+        """
+        Open the right request and stream the body into the part file.
+
+        Args:
+            segment (Segment): 下载分片对象。English: download segment object.
+            offset (int): 分片内的写入偏移（字节）。English: segment-relative write offset in bytes.
+            path (Path): 当前分片的临时分片路径。English: temporary part path for the current segment.
+        """
         timeout = self.cfg.timeout_ms / 1000.0
         if not self.supports_ranges or segment.end is None:
             # No byte-range support (or unknown length): one sequential stream.
@@ -987,7 +1055,16 @@ class _Task:
         offset: int,
         expected_bytes: int | None,
     ) -> None:
-        """Copy an HTTP body into the part file, throttling and saving state."""
+        """
+        Copy an HTTP body into the part file, throttling and saving state.
+
+        Args:
+            response (http.client.HTTPResponse): HTTP 响应对象。English: HTTP response object.
+            segment (Segment): 下载分片对象。English: download segment object.
+            path (Path): 当前分片的目标写入路径。English: part path to write the response body into.
+            offset (int): 分片内的写入偏移（字节）。English: segment-relative write offset in bytes.
+            expected_bytes (int | None): 本次响应期望写入的字节数。English: number of bytes expected from this response.
+        """
         read_size = max(1, int(self.cfg.read_size))
         remaining = expected_bytes
         stall_seconds = (self.cfg.stall_timeout_ms or self.cfg.timeout_ms) / 1000.0
@@ -1031,7 +1108,13 @@ class _Task:
             )
 
     def _reconcile_part(self, segment: Segment, path: Path) -> int:
-        """Trim an oversized part file and return the offset to resume from."""
+        """
+        Trim an oversized part file and return the offset to resume from.
+
+        Args:
+            segment (Segment): 下载分片对象。English: download segment object.
+            path (Path): 分片文件路径。English: part file path.
+        """
         try:
             actual = path.stat().st_size
         except OSError:
@@ -1138,7 +1221,15 @@ class _Task:
         error: BaseException | None = None,
         skipped: bool = False,
     ) -> None:
-        """Build and dispatch a progress snapshot, honouring the emit interval."""
+        """
+        Build and dispatch a progress snapshot, honouring the emit interval.
+
+        Args:
+            status (str | None, optional): 任务或线程状态。English: job or thread status. 默认：``None``；default: ``None``.
+            force (bool, optional): 是否立即强制执行。English: whether to force the operation immediately. 默认：``False``；default: ``False``.
+            error (BaseException | None, optional): 错误对象；为空表示无错误。English: error object; empty means no error. 默认：``None``；default: ``None``.
+            skipped (bool, optional): 是否因目标已存在而跳过。English: whether the target was skipped because it already exists. 默认：``False``；default: ``False``.
+        """
         if status is not None:
             self._status = status
         now = time.monotonic()
@@ -1300,7 +1391,13 @@ class _Task:
         return checksum
 
     def _hash_into(self, path: Path, hasher: Any) -> None:
-        """Feed a file's bytes into an existing hash object."""
+        """
+        Feed a file's bytes into an existing hash object.
+
+        Args:
+            path (Path): 需要计算哈希的文件路径。English: file path to hash.
+            hasher (Any): hashlib 哈希对象。English: hashlib hash object.
+        """
         with path.open("rb") as handle:
             while True:
                 if self._cancel_requested():
@@ -1311,7 +1408,12 @@ class _Task:
                 hasher.update(chunk)
 
     def _check_size(self, actual: int) -> None:
-        """Raise if the merged size differs from the probed total."""
+        """
+        Raise if the merged size differs from the probed total.
+
+        Args:
+            actual (int): 实际值。English: actual value.
+        """
         expected = self._total_size
         if expected is not None and actual != expected:
             raise IncompleteDownloadError(
@@ -1319,7 +1421,12 @@ class _Task:
             )
 
     def _verify_checksum(self, checksum: str | None) -> None:
-        """Raise when a computed digest differs from the expected hash."""
+        """
+        Raise when a computed digest differs from the expected hash.
+
+        Args:
+            checksum (str | None): 计算得到的校验值。English: computed checksum.
+        """
         if self.cfg.expected_hash and checksum is not None:
             if not hmac.compare_digest(checksum, self.cfg.expected_hash):
                 raise ChecksumMismatchError(
@@ -1327,7 +1434,12 @@ class _Task:
                 )
 
     def _hash_file(self, path: Path) -> str:
-        """Return the configured digest of a file's full contents."""
+        """
+        Return the configured digest of a file's full contents.
+
+        Args:
+            path (Path): 需要计算哈希的文件路径。English: file path to hash.
+        """
         hasher = hashlib.new(self.cfg.hash_type)
         with path.open("rb") as handle:
             while True:
@@ -1338,7 +1450,12 @@ class _Task:
         return hasher.hexdigest()
 
     def _result(self, *, skipped: bool = False) -> DownloadResult:
-        """Build the :class:`DownloadResult` for this task."""
+        """
+        Build the :class:`DownloadResult` for this task.
+
+        Args:
+            skipped (bool, optional): 是否因目标已存在而跳过。English: whether the target was skipped because it already exists. 默认：``False``；default: ``False``.
+        """
         size = 0
         if self.dest is not None:
             try:
@@ -1361,7 +1478,12 @@ class _Task:
 
     # --------------------------------------------------------------- persistence
     def _save_state(self, *, force: bool = False) -> None:
-        """Persist resume state, throttled unless ``force`` is set."""
+        """
+        Persist resume state, throttled unless ``force`` is set.
+
+        Args:
+            force (bool, optional): 是否立即强制执行。English: whether to force the operation immediately. 默认：``False``；default: ``False``.
+        """
         if self._part_dir is None or self._state_file is None or self.dest is None:
             return
         now = time.monotonic()
@@ -1451,14 +1573,24 @@ class _Task:
 
     # ------------------------------------------------------------------ errors
     def _set_error(self, exc: BaseException) -> None:
-        """Record the first worker error and stop the other workers."""
+        """
+        Record the first worker error and stop the other workers.
+
+        Args:
+            exc (BaseException): 捕获到的异常对象。English: captured exception object.
+        """
         with self._error_lock:
             if self._error is None:
                 self._error = exc
         self._stop.set()
 
     def _finalize_error(self, exc: BaseException) -> BaseException:
-        """Wrap a failure, keep or discard parts, and return the surfaced error."""
+        """
+        Wrap a failure, keep or discard parts, and return the surfaced error.
+
+        Args:
+            exc (BaseException): 捕获到的异常对象。English: captured exception object.
+        """
         if isinstance(exc, SegpullError):
             error: BaseException = exc
         else:
@@ -1479,7 +1611,12 @@ class _Task:
 
     @staticmethod
     def _etag_key(etag: str) -> str:
-        """Normalise an ETag by stripping any weak prefix and quotes."""
+        """
+        Normalise an ETag by stripping any weak prefix and quotes.
+
+        Args:
+            etag (str): HTTP ETag 值。English: HTTP ETag value.
+        """
         value = etag.strip()
         if value.startswith("W/"):
             value = value[2:]
@@ -1487,7 +1624,13 @@ class _Task:
 
     @staticmethod
     def _truncate(path: Path, size: int) -> None:
-        """Truncate a file to ``size`` bytes, ignoring filesystem errors."""
+        """
+        Truncate a file to ``size`` bytes, ignoring filesystem errors.
+
+        Args:
+            path (Path): 需要截断的目标文件路径。English: target file path to truncate.
+            size (int): 字节大小。English: size in bytes.
+        """
         try:
             with path.open("r+b") as handle:
                 handle.truncate(size)
@@ -1496,7 +1639,12 @@ class _Task:
 
     @staticmethod
     def _is_retryable(exc: BaseException) -> bool:
-        """Return whether an exception is worth retrying."""
+        """
+        Return whether an exception is worth retrying.
+
+        Args:
+            exc (BaseException): 捕获到的异常对象。English: captured exception object.
+        """
         if isinstance(exc, (DownloadCancelled, RangeNotSupported, SourceChangedError)):
             return False
         if isinstance(exc, urllib.error.HTTPError):
@@ -1513,7 +1661,12 @@ class _Task:
         return isinstance(exc, (OSError, SegpullError))
 
     def _backoff_delay(self, attempt: int) -> float:
-        """Return the jittered exponential backoff for an attempt number."""
+        """
+        Return the jittered exponential backoff for an attempt number.
+
+        Args:
+            attempt (int): 当前重试次数，从 1 开始。English: current retry attempt, starting at 1.
+        """
         base = self.cfg.retry_backoff * (2 ** max(0, attempt - 1))
         delay = min(base, self.cfg.retry_backoff_max)
         if self.cfg.retry_jitter:
@@ -1532,7 +1685,12 @@ class Downloader:
     """
 
     def __init__(self, config: DownloadConfig | None = None) -> None:
-        """Store the default config and the lifecycle/progress locks."""
+        """
+        Store the default config and the lifecycle/progress locks.
+
+        Args:
+            config (DownloadConfig | None, optional): 下载配置对象。English: download configuration object. 默认：``None``；default: ``None``.
+        """
         self.config = config or DownloadConfig.load()
         self._lifecycle_lock = threading.Lock()
         self._active_task: _Task | None = None
@@ -1548,10 +1706,18 @@ class Downloader:
         expected_hash: str | None = None,
         **overrides: Any,
     ) -> DownloadResult:
-        """Download ``url`` and return a :class:`DownloadResult`.
+        """
+        Download ``url`` and return a :class:`DownloadResult`.
 
         ``overrides`` are :class:`DownloadConfig` field values and take
         precedence over the downloader's default config.
+
+        Args:
+            url (str): 下载地址。English: download URL.
+            dest (str | Path | None, optional): 目标文件或目录；为空时使用默认目录。English: destination file or directory; defaults to the configured directory. 默认：``None``；default: ``None``.
+            progress (Callable[[ProgressInfo], None] | None, optional): 进度回调，接收 ProgressInfo。English: progress callback receiving a ProgressInfo. 默认：``None``；default: ``None``.
+            expected_hash (str | None, optional): 期望的校验值；为空时不校验。English: expected checksum; empty disables verification. 默认：``None``；default: ``None``.
+            **overrides (Any, optional): 覆盖 DownloadConfig 字段的额外参数。English: extra DownloadConfig field overrides. 默认：空字典；default: empty mapping.
         """
 
         changes: dict[str, Any] = dict(overrides)
@@ -1628,7 +1794,13 @@ class Downloader:
         return task.request_reassign() if task is not None else False
 
     def download_many(self, urls: list[str], **kwargs: Any) -> list[DownloadResult]:
-        """Convenience wrapper around :class:`segpull.manager.DownloadManager`."""
+        """
+        Convenience wrapper around :class:`segpull.manager.DownloadManager`.
+
+        Args:
+            urls (list[str]): 下载地址列表。English: list of download URLs.
+            **kwargs (Any, optional): 转发给下载管理器的额外参数。English: extra keyword arguments forwarded to the download manager. 默认：空字典；default: empty mapping.
+        """
 
         from .manager import DownloadManager
 

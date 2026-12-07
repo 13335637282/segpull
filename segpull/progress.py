@@ -203,7 +203,13 @@ class ProgressInfo:
 
 
 def format_bytes(value: float | int | None, *, precision: int = 1) -> str:
-    """Format a byte count with binary units and fixed precision."""
+    """
+    Format a byte count with binary units and fixed precision.
+
+    Args:
+        value (float | int | None): 待解析或格式化的值。English: value to parse or format.
+        precision (int, optional): 保留的小数位数。English: number of decimal places. 默认：``1``；default: ``1``.
+    """
     if value is None:
         return "?"
     value = float(value)
@@ -217,14 +223,24 @@ def format_bytes(value: float | int | None, *, precision: int = 1) -> str:
 
 
 def format_speed(value: float | None) -> str:
-    """Format a bytes-per-second rate for the console."""
+    """
+    Format a bytes-per-second rate for the console.
+
+    Args:
+        value (float | None): 待解析或格式化的值。English: value to parse or format.
+    """
     if not value:
         return "0 B/s"
     return f"{format_bytes(value)}/s"
 
 
 def format_eta(seconds: float | None) -> str:
-    """Format seconds as ``MM:SS`` or ``H:MM:SS``, or ``--:--`` when unknown."""
+    """
+    Format seconds as ``MM:SS`` or ``H:MM:SS``, or ``--:--`` when unknown.
+
+    Args:
+        seconds (float | None): 秒数；None 表示未知。English: number of seconds; None means unknown.
+    """
     if seconds is None or seconds < 0 or seconds != seconds or seconds == float("inf"):
         return "--:--"
     seconds = int(seconds)
@@ -252,7 +268,16 @@ class ConsoleProgress:
         width: int = 32,
         show_threads: bool = True,
     ) -> None:
-        """Configure the renderer; ``stream`` defaults to stdout."""
+        """
+        Configure the renderer; ``stream`` defaults to stdout.
+
+        Args:
+            stream (TextIO | None, optional): 输出文本流。English: text output stream. 默认：``None``；default: ``None``.
+            enabled (bool, optional): 是否启用进度输出。English: whether progress output is enabled. 默认：``True``；default: ``True``.
+            interval (float, optional): 轮询或刷新间隔（秒）。English: polling or refresh interval in seconds. 默认：``0.1``；default: ``0.1``.
+            width (int, optional): 进度条字符宽度。English: progress bar width in characters. 默认：``32``；default: ``32``.
+            show_threads (bool, optional): 是否显示线程明细。English: whether to show per-thread details. 默认：``True``；default: ``True``.
+        """
         self.stream = stream or sys.stdout
         self.enabled = enabled
         self.interval = interval
@@ -264,7 +289,12 @@ class ConsoleProgress:
         self._tty = bool(getattr(self.stream, "isatty", lambda: False)())
 
     def __call__(self, info: ProgressInfo) -> None:
-        """Render one progress update, throttled unless it is terminal."""
+        """
+        Render one progress update, throttled unless it is terminal.
+
+        Args:
+            info (ProgressInfo): 进度信息对象。English: progress information object.
+        """
         if not self.enabled:
             return
         now = time.monotonic()
@@ -316,7 +346,13 @@ class ConsoleProgress:
         self._last_status = info.status
 
     def _write_line(self, line: str, *, final: bool) -> None:
-        """Write a line, using carriage returns when the stream is a TTY."""
+        """
+        Write a line, using carriage returns when the stream is a TTY.
+
+        Args:
+            line (str): 控制台进度行。English: console progress line.
+            final (bool): 是否为最终一次输出。English: whether this is the final output.
+        """
         if self._tty:
             self.stream.write("\r" + line + "\x1b[K")
             if final:
@@ -330,6 +366,11 @@ class ConsoleProgress:
 
 
 def null_progress(_info: ProgressInfo) -> None:
-    """A callback that does nothing."""
+    """
+    A callback that does nothing.
+
+    Args:
+        _info (ProgressInfo): 进度信息对象（占位回调未使用）。English: progress information object (unused placeholder).
+    """
 
     return None

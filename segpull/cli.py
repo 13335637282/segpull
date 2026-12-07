@@ -23,7 +23,13 @@ class _BatchProgress:
     """Thread-safe progress printer for concurrent batch downloads."""
 
     def __init__(self, count: int, *, stream: TextIO | None = None) -> None:
-        """Store the total file count and the stream used for output."""
+        """
+        Store the total file count and the stream used for output.
+
+        Args:
+            count (int): 任务总数。English: total number of jobs.
+            stream (TextIO | None, optional): 输出文本流。English: text output stream. 默认：``None``；default: ``None``.
+        """
         self.count = count
         self.stream = stream or sys.stdout
         self._lock = threading.Lock()
@@ -31,7 +37,12 @@ class _BatchProgress:
         self._last_percent: dict[int, int] = {}
 
     def __call__(self, info: ProgressInfo) -> None:
-        """Print one update, throttled to status changes or ten-percent buckets."""
+        """
+        Print one update, throttled to status changes or ten-percent buckets.
+
+        Args:
+            info (ProgressInfo): 进度信息对象。English: progress information object.
+        """
         with self._lock:
             key = info.file_index
             prefix = f"[{key + 1}/{self.count}] {info.filename}"
@@ -70,7 +81,12 @@ class _BatchProgress:
                     )
 
     def _print(self, line: str) -> None:
-        """Write and flush a single progress line."""
+        """
+        Write and flush a single progress line.
+
+        Args:
+            line (str): 批量进度输出行。English: batch progress output line.
+        """
         self.stream.write(line + "\n")
         self.stream.flush()
 
@@ -85,14 +101,26 @@ class _ThreadProgressMonitor:
         stream: TextIO | None = None,
         interval: float = 0.5,
     ) -> None:
-        """Configure the poller; ``stream`` defaults to stdout."""
+        """
+        Configure the poller; ``stream`` defaults to stdout.
+
+        Args:
+            downloader (Downloader): 下载器实例。English: downloader instance.
+            stream (TextIO | None, optional): 输出文本流。English: text output stream. 默认：``None``；default: ``None``.
+            interval (float, optional): 轮询或刷新间隔（秒）。English: polling or refresh interval in seconds. 默认：``0.5``；default: ``0.5``.
+        """
         self.downloader = downloader
         self.stream = stream or sys.stdout
         self.interval = interval
         self._last_line = ""
 
     def run(self, stop: threading.Event) -> None:
-        """Poll until ``stop`` is set or the download becomes inactive."""
+        """
+        Poll until ``stop`` is set or the download becomes inactive.
+
+        Args:
+            stop (threading.Event): 停止事件；置位后监控线程退出。English: stop event; setting it ends the monitor thread.
+        """
 
         while not stop.wait(self.interval):
             snapshot = self.downloader.thread_progress()
@@ -152,7 +180,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _overrides(args: argparse.Namespace) -> dict[str, Any]:
-    """Collect non-``None`` CLI option values as config overrides."""
+    """
+    Collect non-``None`` CLI option values as config overrides.
+
+    Args:
+        args (argparse.Namespace): 已解析的命令行参数。English: parsed command-line arguments.
+    """
     values = {
         "download_dir": args.download_dir,
         "threads": args.threads,
@@ -179,7 +212,12 @@ def _overrides(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def _result_payload(result: DownloadResult) -> dict[str, Any]:
-    """Convert a :class:`DownloadResult` into a JSON-ready dict."""
+    """
+    Convert a :class:`DownloadResult` into a JSON-ready dict.
+
+    Args:
+        result (DownloadResult): 下载结果对象。English: download result object.
+    """
     return {
         "url": result.url,
         "path": str(result.path) if result.path is not None else None,
@@ -198,7 +236,12 @@ def _result_payload(result: DownloadResult) -> dict[str, Any]:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Run the CLI and return a process exit code."""
+    """
+    Run the CLI and return a process exit code.
+
+    Args:
+        argv (Sequence[str] | None, optional): 命令行参数列表；为空时读取 sys.argv。English: command-line arguments; reads sys.argv when empty. 默认：``None``；default: ``None``.
+    """
     parser = build_parser()
     args = parser.parse_args(argv)
     cancel = threading.Event()

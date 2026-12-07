@@ -56,7 +56,17 @@ def download(
     expected_hash: str | None = None,
     **overrides: Any,
 ) -> DownloadResult:
-    """Download one URL using a one-off :class:`Downloader`."""
+    """
+    Download one URL using a one-off :class:`Downloader`.
+
+    Args:
+        url (str): 下载地址。English: download URL.
+        dest (str | Path | None, optional): 目标文件或目录；为空时使用默认目录。English: destination file or directory; defaults to the configured directory. 默认：``None``；default: ``None``.
+        config (DownloadConfig | None, optional): 下载配置对象。English: download configuration object. 默认：``None``；default: ``None``.
+        progress (Callable[[ProgressInfo], None] | None, optional): 进度回调，接收 ProgressInfo。English: progress callback receiving a ProgressInfo. 默认：``None``；default: ``None``.
+        expected_hash (str | None, optional): 期望的校验值；为空时不校验。English: expected checksum; empty disables verification. 默认：``None``；default: ``None``.
+        **overrides (Any, optional): 覆盖 DownloadConfig 字段的额外参数。English: extra DownloadConfig field overrides. 默认：空字典；default: empty mapping.
+    """
 
     return Downloader(config).download(
         url,
@@ -74,7 +84,15 @@ def download_many(
     concurrency: int = 3,
     **kwargs: Any,
 ) -> list[DownloadResult]:
-    """Download several URLs concurrently and return results in input order."""
+    """
+    Download several URLs concurrently and return results in input order.
+
+    Args:
+        urls (Iterable[str] | str): 下载地址列表。English: list of download URLs.
+        config (DownloadConfig | None, optional): 下载配置对象。English: download configuration object. 默认：``None``；default: ``None``.
+        concurrency (int, optional): 同时下载的文件数量。English: number of files downloaded concurrently. 默认：``3``；default: ``3``.
+        **kwargs (Any, optional): 转发给下载管理器的额外参数。English: extra keyword arguments forwarded to the download manager. 默认：空字典；default: empty mapping.
+    """
 
     return DownloadManager(config, concurrency=concurrency).download_all(urls, **kwargs)
 

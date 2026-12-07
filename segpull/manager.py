@@ -35,7 +35,13 @@ class DownloadManager:
     """
 
     def __init__(self, config: DownloadConfig | None = None, concurrency: int = 3) -> None:
-        """Store the base config and validate the batch concurrency."""
+        """
+        Store the base config and validate the batch concurrency.
+
+        Args:
+            config (DownloadConfig | None, optional): 下载配置对象。English: download configuration object. 默认：``None``；default: ``None``.
+            concurrency (int, optional): 同时下载的文件数量。English: number of files downloaded concurrently. 默认：``3``；default: ``3``.
+        """
         self.config = config or DownloadConfig.load()
         if int(concurrency) < 1:
             raise ConfigError("concurrency must be >= 1")
@@ -54,7 +60,8 @@ class DownloadManager:
         raise_on_error: bool = False,
         **overrides: Any,
     ) -> list[DownloadResult]:
-        """Download every URL and return results in the input order.
+        """
+        Download every URL and return results in the input order.
 
         For more than one URL, ``dest`` is treated as an output *directory*.
         For a single URL it follows the normal :class:`DownloadConfig.dest`
@@ -62,6 +69,16 @@ class DownloadManager:
         :class:`DownloadResult` instead of aborting the whole batch; pass
         ``raise_on_error=True`` to raise the first failure after all files have
         been attempted.
+
+        Args:
+            urls (Iterable[str] | str): 下载地址列表。English: list of download URLs.
+            dest (str | Path | None, optional): 目标文件或目录；为空时使用默认目录。English: destination file or directory; defaults to the configured directory. 默认：``None``；default: ``None``.
+            progress (ProgressCallback | None, optional): 进度回调，接收 ProgressInfo。English: progress callback receiving a ProgressInfo. 默认：``None``；default: ``None``.
+            on_file_start (StartCallback | None, optional): 单个文件开始下载时的回调。English: callback fired when one file starts. 默认：``None``；default: ``None``.
+            on_file_done (DoneCallback | None, optional): 单个文件结束时的回调。English: callback fired when one file finishes. 默认：``None``；default: ``None``.
+            concurrency (int | None, optional): 同时下载的文件数量。English: number of files downloaded concurrently. 默认：``None``；default: ``None``.
+            raise_on_error (bool, optional): 是否在首个失败后抛出异常。English: whether to raise after the first failure. 默认：``False``；default: ``False``.
+            **overrides (Any, optional): 覆盖 DownloadConfig 字段的额外参数。English: extra DownloadConfig field overrides. 默认：空字典；default: empty mapping.
         """
 
         if isinstance(urls, str):
@@ -107,7 +124,13 @@ class DownloadManager:
         results: list[DownloadResult | None] = [None] * len(url_list)
 
         def run_one(index: int, url: str) -> DownloadResult:
-            """Download one URL with its own config and turn failures into results."""
+            """
+            Download one URL with its own config and turn failures into results.
+
+            Args:
+                index (int): 从 0 开始的索引。English: zero-based index.
+                url (str): 下载地址。English: download URL.
+            """
             task_config = base.copy(
                 progress_callback=self._wrap_progress(index, len(url_list), callback),
             )
@@ -171,12 +194,24 @@ class DownloadManager:
         count: int,
         callback: ProgressCallback | None,
     ) -> ProgressCallback | None:
-        """Return a callback that stamps batch position fields onto updates."""
+        """
+        Return a callback that stamps batch position fields onto updates.
+
+        Args:
+            index (int): 从 0 开始的索引。English: zero-based index.
+            count (int): 任务总数。English: total number of jobs.
+            callback (ProgressCallback | None): 回调函数。English: callback function.
+        """
         if callback is None:
             return None
 
         def emit(info: ProgressInfo) -> None:
-            """Stamp the zero-based batch position/count and forward the update."""
+            """
+            Stamp the zero-based batch position/count and forward the update.
+
+            Args:
+                info (ProgressInfo): 进度信息对象。English: progress information object.
+            """
             info.file_index = index
             info.file_count = count
             callback(info)

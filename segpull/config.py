@@ -57,11 +57,16 @@ _FALSE: set[str] = {"0", "false", "no", "off", "n", "f"}
 
 
 def parse_size(value: Any, *, field_name: str = "size") -> int:
-    """Parse ``1024``, ``"4M"``, ``"1.5 GiB"`` or ``"512KB"`` into bytes.
+    """
+    Parse ``1024``, ``"4M"``, ``"1.5 GiB"`` or ``"512KB"`` into bytes.
 
     Both SI-looking (``KB``) and IEC (``KiB``) suffixes are treated as powers of
     1024, which matches the behaviour of curl's ``--limit-rate`` and most
     download tools.
+
+    Args:
+        value (Any): 待解析或格式化的值。English: value to parse or format.
+        field_name (str, optional): 配置字段名，用于错误提示。English: configuration field name used in error messages. 默认：``'size'``；default: ``'size'``.
     """
 
     if isinstance(value, bool):
@@ -86,7 +91,13 @@ def parse_size(value: Any, *, field_name: str = "size") -> int:
 
 
 def parse_bool(value: Any, *, field_name: str = "value") -> bool:
-    """Parse common boolean spellings, raising :class:`ConfigError` otherwise."""
+    """
+    Parse common boolean spellings, raising :class:`ConfigError` otherwise.
+
+    Args:
+        value (Any): 待解析或格式化的值。English: value to parse or format.
+        field_name (str, optional): 配置字段名，用于错误提示。English: configuration field name used in error messages. 默认：``'value'``；default: ``'value'``.
+    """
     if isinstance(value, bool):
         return value
     if isinstance(value, int) and value in (0, 1):
@@ -315,7 +326,14 @@ class DownloadConfig:
         env: bool = True,
         **overrides: Any,
     ) -> "DownloadConfig":
-        """Build a config from defaults + config file + environment + overrides."""
+        """
+        Build a config from defaults + config file + environment + overrides.
+
+        Args:
+            path (str | Path | None, optional): 配置文件路径；为空时按默认位置查找。English: config file path; empty searches default locations. 默认：``None``；default: ``None``.
+            env (bool, optional): 是否同时读取环境变量。English: whether environment variables are also read. 默认：``True``；default: ``True``.
+            **overrides (Any, optional): 覆盖 DownloadConfig 字段的额外参数。English: extra DownloadConfig field overrides. 默认：空字典；default: empty mapping.
+        """
 
         data: dict[str, Any] = {}
         config_path = _locate_config(path)
@@ -338,16 +356,32 @@ class DownloadConfig:
 
     @classmethod
     def from_file(cls, path: str | Path, **overrides: Any) -> "DownloadConfig":
-        """Build a config from a file without environment overrides."""
+        """
+        Build a config from a file without environment overrides.
+
+        Args:
+            path (str | Path): 配置文件路径。English: config file path.
+            **overrides (Any, optional): 覆盖 DownloadConfig 字段的额外参数。English: extra DownloadConfig field overrides. 默认：空字典；default: empty mapping.
+        """
         return cls.load(path, env=False, **overrides)
 
     def copy(self, **changes: Any) -> "DownloadConfig":
-        """Return a validated copy with the given fields replaced."""
+        """
+        Return a validated copy with the given fields replaced.
+
+        Args:
+            **changes (Any, optional): 要覆盖的配置字段。English: configuration fields to override. 默认：空字典；default: empty mapping.
+        """
 
         return replace(self, **changes)
 
     def with_callback(self, callback: Optional[Callable[[Any], None]]) -> "DownloadConfig":
-        """Return a copy that reports progress through ``callback``."""
+        """
+        Return a copy that reports progress through ``callback``.
+
+        Args:
+            callback (Optional[Callable[[Any], None]]): 回调函数。English: callback function.
+        """
         return self.copy(progress_callback=callback)
 
 
@@ -355,7 +389,12 @@ _FIELD_NAMES: set[str] = {f.name for f in fields(DownloadConfig)}
 
 
 def _filter_fields(data: Mapping[str, Any]) -> dict[str, Any]:
-    """Drop unknown and ``None`` keys, warning about unknown field names."""
+    """
+    Drop unknown and ``None`` keys, warning about unknown field names.
+
+    Args:
+        data (Mapping[str, Any]): 配置字段字典。English: mapping of configuration fields.
+    """
     unknown = sorted(set(data) - _FIELD_NAMES)
     if unknown:
         warnings.warn(
@@ -367,7 +406,12 @@ def _filter_fields(data: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _locate_config(path: str | Path | None) -> Path | None:
-    """Find the config from an explicit path, env var or standard locations."""
+    """
+    Find the config from an explicit path, env var or standard locations.
+
+    Args:
+        path (str | Path | None): 显式指定的配置文件路径；为空时自动查找。English: explicit config file path; empty searches automatically.
+    """
     if path is not None:
         candidate = Path(path).expanduser()
         if not candidate.is_file():
@@ -395,7 +439,12 @@ def _locate_config(path: str | Path | None) -> Path | None:
 
 
 def _read_config(path: Path) -> dict[str, Any]:
-    """Load a JSON or TOML config file and unwrap its ``segpull`` section."""
+    """
+    Load a JSON or TOML config file and unwrap its ``segpull`` section.
+
+    Args:
+        path (Path): 要读取的配置文件路径。English: config file path to read.
+    """
     try:
         if path.suffix.lower() == ".json":
             with path.open("r", encoding="utf-8") as handle:

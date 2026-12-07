@@ -27,7 +27,12 @@ DATE_FORMAT: str = "%Y-%m-%d %H:%M:%S"
 
 
 def get_logger(name: str | None = None) -> logging.Logger:
-    """Return the ``segpull`` logger (or a child logger)."""
+    """
+    Return the ``segpull`` logger (or a child logger).
+
+    Args:
+        name (str | None, optional): 名称。English: name. 默认：``None``；default: ``None``.
+    """
 
     if not name or name == _LOGGER_NAME:
         return _configured_logger
@@ -44,7 +49,8 @@ def configure_logging(
     max_bytes: int = 5 * 1024 * 1024,
     backup_count: int = 3,
 ) -> logging.Logger:
-    """Configure the ``segpull`` logger.
+    """
+    Configure the ``segpull`` logger.
 
     Parameters
     ----------
@@ -54,6 +60,13 @@ def configure_logging(
         Log level name or numeric level.
     console:
         Whether to emit records to stderr.
+
+    Args:
+        log_file (str | Path | None, optional): 日志文件路径；为空时只输出到控制台。English: log file path; empty means console only. 默认：``None``；default: ``None``.
+        level (str | int, optional): 日志级别，如 INFO 或 DEBUG。English: logging level such as INFO or DEBUG. 默认：``'INFO'``；default: ``'INFO'``.
+        console (bool, optional): 是否输出到控制台。English: whether to log to the console. 默认：``True``；default: ``True``.
+        max_bytes (int, optional): 单个日志文件的最大字节数。English: maximum bytes per log file. 默认：``5 * 1024 * 1024``；default: ``5 * 1024 * 1024``.
+        backup_count (int, optional): 保留的轮转日志文件数量。English: number of rotated log files to keep. 默认：``3``；default: ``3``.
     """
 
     global _current

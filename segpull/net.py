@@ -43,7 +43,17 @@ class _RedirectRecorder(urllib.request.HTTPRedirectHandler):
         headers: Mapping[str, str],
         newurl: str,
     ) -> urllib.request.Request | None:
-        """Remember the absolute target before delegating to urllib."""
+        """
+        Remember the absolute target before delegating to urllib.
+
+        Args:
+            req (urllib.request.Request): 当前 HTTP 请求对象。English: current HTTP request object.
+            fp (Any): 响应文件对象。English: response file object.
+            code (int): HTTP 状态码。English: HTTP status code.
+            msg (str): HTTP 状态消息。English: HTTP status message.
+            headers (Mapping[str, str]): HTTP 头映射。English: HTTP header mapping.
+            newurl (str): 重定向后的新 URL。English: new URL after redirection.
+        """
         target = urllib.parse.urljoin(req.full_url, newurl)
         if not self.chain or self.chain[-1] != target:
             self.chain.append(target)
@@ -72,7 +82,13 @@ class SourceInfo:
 
 
 def make_opener(*, proxy: str | None = None, verify_tls: bool = True) -> urllib.request.OpenerDirector:
-    """Build a urllib opener with optional proxy, TLS and redirect history."""
+    """
+    Build a urllib opener with optional proxy, TLS and redirect history.
+
+    Args:
+        proxy (str | None, optional): HTTP 代理 URL；为空时使用环境代理。English: HTTP proxy URL; empty uses environment proxies. 默认：``None``；default: ``None``.
+        verify_tls (bool, optional): 是否校验 TLS 证书。English: whether to verify TLS certificates. 默认：``True``；default: ``True``.
+    """
     handlers: list[urllib.request.BaseHandler] = []
     if proxy:
         handlers.append(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
@@ -87,7 +103,12 @@ def make_opener(*, proxy: str | None = None, verify_tls: bool = True) -> urllib.
 
 
 def build_headers(config: DownloadConfig) -> dict[str, str]:
-    """Build base request headers without any Range header."""
+    """
+    Build base request headers without any Range header.
+
+    Args:
+        config (DownloadConfig): 下载配置对象。English: download configuration object.
+    """
     headers = {
         "User-Agent": config.user_agent,
         "Accept": "*/*",
@@ -100,7 +121,13 @@ def build_headers(config: DownloadConfig) -> dict[str, str]:
 
 
 def sanitize_filename(name: str | None, default: str = "download") -> str:
-    """Turn a remote name into a safe local file name."""
+    """
+    Turn a remote name into a safe local file name.
+
+    Args:
+        name (str | None): 名称。English: name.
+        default (str, optional): 无法推断时使用的默认文件名。English: fallback filename when none can be inferred. 默认：``'download'``；default: ``'download'``.
+    """
 
     if not name:
         return default
@@ -120,13 +147,24 @@ def sanitize_filename(name: str | None, default: str = "download") -> str:
 
 
 def filename_from_url(url: str, default: str = "download") -> str:
-    """Derive a sanitised filename from the URL path."""
+    """
+    Derive a sanitised filename from the URL path.
+
+    Args:
+        url (str): 下载地址。English: download URL.
+        default (str, optional): 无法推断时使用的默认文件名。English: fallback filename when none can be inferred. 默认：``'download'``；default: ``'download'``.
+    """
     path = urllib.parse.urlparse(url).path
     return sanitize_filename(urllib.parse.unquote(path.rsplit("/", 1)[-1]), default)
 
 
 def filename_from_headers(headers: Mapping[str, str] | email.message.Message) -> str | None:
-    """Extract a filename from ``Content-Disposition``, if present."""
+    """
+    Extract a filename from ``Content-Disposition``, if present.
+
+    Args:
+        headers (Mapping[str, str] | email.message.Message): HTTP 头映射。English: HTTP header mapping.
+    """
     raw = headers.get("Content-Disposition") or headers.get("content-disposition")
     if not raw:
         return None
@@ -160,7 +198,12 @@ def filename_from_headers(headers: Mapping[str, str] | email.message.Message) ->
 
 
 def parse_content_range(value: str | None) -> tuple[int, int, int | None] | None:
-    """Parse a ``bytes start-end/total`` Content-Range value."""
+    """
+    Parse a ``bytes start-end/total`` Content-Range value.
+
+    Args:
+        value (str | None): 待解析或格式化的值。English: value to parse or format.
+    """
     if not value:
         return None
     match = _CONTENT_RANGE_RE.search(value)
@@ -173,7 +216,12 @@ def parse_content_range(value: str | None) -> tuple[int, int, int | None] | None
 
 
 def parse_unsatisfied_range(value: str | None) -> int | None:
-    """Parse a ``bytes */total`` unsatisfied-range value."""
+    """
+    Parse a ``bytes */total`` unsatisfied-range value.
+
+    Args:
+        value (str | None): 待解析或格式化的值。English: value to parse or format.
+    """
     if not value:
         return None
     match = _UNSATISFIED_RANGE_RE.search(value)
@@ -181,7 +229,13 @@ def parse_unsatisfied_range(value: str | None) -> int | None:
 
 
 def _int_header(headers: Mapping[str, str], name: str) -> int | None:
-    """Read an integer header, returning ``None`` when missing or invalid."""
+    """
+    Read an integer header, returning ``None`` when missing or invalid.
+
+    Args:
+        headers (Mapping[str, str]): HTTP 头映射。English: HTTP header mapping.
+        name (str): 名称。English: name.
+    """
     raw = headers.get(name)
     if raw is None:
         return None
@@ -192,7 +246,12 @@ def _int_header(headers: Mapping[str, str], name: str) -> int | None:
 
 
 def _accepts_ranges(headers: Mapping[str, str]) -> bool:
-    """Return whether ``Accept-Ranges`` advertises byte ranges."""
+    """
+    Return whether ``Accept-Ranges`` advertises byte ranges.
+
+    Args:
+        headers (Mapping[str, str]): HTTP 头映射。English: HTTP header mapping.
+    """
     raw = headers.get("Accept-Ranges")
     return bool(raw and "bytes" in str(raw).lower())
 
@@ -206,7 +265,17 @@ def _info_from_response(
     supports_ranges: bool | None = None,
     redirects: tuple[str, ...] = (),
 ) -> SourceInfo:
-    """Build :class:`SourceInfo` from a live response's headers and URL."""
+    """
+    Build :class:`SourceInfo` from a live response's headers and URL.
+
+    Args:
+        response (http.client.HTTPResponse): HTTP 响应对象。English: HTTP response object.
+        url (str): 下载地址。English: download URL.
+        status (int | None, optional): 任务或线程状态。English: job or thread status. 默认：``None``；default: ``None``.
+        forced_size (int | None, optional): 强制覆盖的文件大小；0 表示自动。English: forced file size; 0 means automatic. 默认：``None``；default: ``None``.
+        supports_ranges (bool | None, optional): 是否强制声明支持 Range。English: whether to force the Range capability flag. 默认：``None``；default: ``None``.
+        redirects (tuple[str, ...], optional): 重定向链（从原始地址到最终地址）。English: redirect chain from the original to the final URL. 默认：``()``；default: ``()``.
+    """
     headers = response.headers
     final_url = response.geturl()
     size = forced_size if forced_size is not None else _int_header(headers, "Content-Length")
@@ -233,7 +302,12 @@ def _info_from_response(
 
 
 def _current_redirects(opener: urllib.request.OpenerDirector) -> tuple[str, ...]:
-    """Return the redirect targets recorded by this opener."""
+    """
+    Return the redirect targets recorded by this opener.
+
+    Args:
+        opener (urllib.request.OpenerDirector): urllib 请求 opener。English: urllib request opener.
+    """
     return tuple(getattr(opener, "segpull_redirects", ()) or ())
 
 
@@ -244,7 +318,15 @@ def probe(
     opener: urllib.request.OpenerDirector | None = None,
     timeout: float | None = None,
 ) -> SourceInfo:
-    """Inspect a URL (HEAD, then a 1-byte GET) and return its metadata."""
+    """
+    Inspect a URL (HEAD, then a 1-byte GET) and return its metadata.
+
+    Args:
+        url (str): 下载地址。English: download URL.
+        config (DownloadConfig): 下载配置对象。English: download configuration object.
+        opener (urllib.request.OpenerDirector | None, optional): urllib 请求 opener。English: urllib request opener. 默认：``None``；default: ``None``.
+        timeout (float | None, optional): 超时时间（秒）。English: timeout in seconds. 默认：``None``；default: ``None``.
+    """
 
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in {"http", "https"}:
@@ -360,7 +442,14 @@ def probe(
 
 
 def request_headers(config: DownloadConfig, *, start: int | None = None, end: int | None = None) -> dict[str, str]:
-    """Build headers for an optional byte-range request."""
+    """
+    Build headers for an optional byte-range request.
+
+    Args:
+        config (DownloadConfig): 下载配置对象。English: download configuration object.
+        start (int | None, optional): 起始字节偏移（包含）。English: inclusive start byte offset. 默认：``None``；default: ``None``.
+        end (int | None, optional): 结束字节偏移（包含）。English: inclusive end byte offset. 默认：``None``；default: ``None``.
+    """
     headers = build_headers(config)
     if start is not None and end is not None:
         headers["Range"] = f"bytes={start}-{end}"
@@ -368,7 +457,12 @@ def request_headers(config: DownloadConfig, *, start: int | None = None, end: in
 
 
 def is_timeout_error(exc: BaseException) -> bool:
-    """Return whether an exception represents a socket timeout."""
+    """
+    Return whether an exception represents a socket timeout.
+
+    Args:
+        exc (BaseException): 捕获到的异常对象。English: captured exception object.
+    """
     if isinstance(exc, TimeoutError):
         return True
     reason = getattr(exc, "reason", None)
@@ -379,7 +473,12 @@ def is_timeout_error(exc: BaseException) -> bool:
 
 
 def is_expired_error(exc: BaseException) -> bool:
-    """Return whether an HTTP error suggests an expired signed URL."""
+    """
+    Return whether an HTTP error suggests an expired signed URL.
+
+    Args:
+        exc (BaseException): 捕获到的异常对象。English: captured exception object.
+    """
     code = getattr(exc, "code", None)
     return code in {401, 403, 410}
 
@@ -390,13 +489,28 @@ def open_url(
     headers: Mapping[str, str],
     timeout: float,
 ) -> http.client.HTTPResponse:
-    """Open a GET request with an existing opener and header mapping."""
+    """
+    Open a GET request with an existing opener and header mapping.
+
+    Args:
+        opener (urllib.request.OpenerDirector): urllib 请求 opener。English: urllib request opener.
+        url (str): 下载地址。English: download URL.
+        headers (Mapping[str, str]): HTTP 头映射。English: HTTP header mapping.
+        timeout (float): 超时时间（秒）。English: timeout in seconds.
+    """
     request = urllib.request.Request(url, headers=dict(headers), method="GET")
     return opener.open(request, timeout=timeout)
 
 
 def resolve_dest(dest: str | Path | None, config: DownloadConfig, remote_name: str) -> Path:
-    """Resolve the final destination path from a file/dir hint."""
+    """
+    Resolve the final destination path from a file/dir hint.
+
+    Args:
+        dest (str | Path | None): 目标文件或目录；为空时使用默认目录。English: destination file or directory; defaults to the configured directory.
+        config (DownloadConfig): 下载配置对象。English: download configuration object.
+        remote_name (str): 远端文件名。English: remote filename.
+    """
 
     filename = sanitize_filename(remote_name)
     hint = Path(dest) if dest is not None else config.dest
@@ -412,12 +526,22 @@ def resolve_dest(dest: str | Path | None, config: DownloadConfig, remote_name: s
 
 
 def ensure_parent(path: Path) -> None:
-    """Create the parent directory of ``path`` when needed."""
+    """
+    Create the parent directory of ``path`` when needed.
+
+    Args:
+        path (Path): 文件系统路径。English: filesystem path.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
 
 
 def display_path(path: Path | None) -> str:
-    """Return ``path`` as text, or an empty string for ``None``."""
+    """
+    Return ``path`` as text, or an empty string for ``None``.
+
+    Args:
+        path (Path | None): 文件系统路径。English: filesystem path.
+    """
     if path is None:
         return ""
     try:

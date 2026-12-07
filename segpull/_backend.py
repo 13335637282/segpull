@@ -37,7 +37,13 @@ if _native_module is not None:
     """Native ``std::thread`` wrapper with a ``threading.Thread``-like API."""
 
     def run_parallel(tasks: Tasks, max_workers: int) -> list[Any]:
-        """Run ``tasks`` on a native worker pool and preserve input order."""
+        """
+        Run ``tasks`` on a native worker pool and preserve input order.
+
+        Args:
+            tasks (Tasks): 待执行的可调用任务列表。English: callables to execute.
+            max_workers (int): 最大工作线程数。English: maximum number of worker threads.
+        """
 
         return _native_module.run_parallel(tasks, max_workers)
 
@@ -47,7 +53,13 @@ else:
     """Fallback :class:`threading.Thread`."""
 
     def run_parallel(tasks: Tasks, max_workers: int) -> list[Any]:
-        """Run ``tasks`` on a :class:`ThreadPoolExecutor` fallback pool."""
+        """
+        Run ``tasks`` on a :class:`ThreadPoolExecutor` fallback pool.
+
+        Args:
+            tasks (Tasks): 待执行的可调用任务列表。English: callables to execute.
+            max_workers (int): 最大工作线程数。English: maximum number of worker threads.
+        """
 
         if max_workers < 1:
             raise ValueError("max_workers must be >= 1")

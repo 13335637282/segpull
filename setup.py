@@ -32,6 +32,12 @@ class OptionalBuildExt(build_ext):
             self.compiler = "mingw32"
 
     def build_extension(self, ext: Extension) -> None:
+        """Build one extension, downgrading failures to warnings.
+
+        Args:
+            ext (Extension): 待构建的扩展模块描述。English: extension module to build.
+        """
+
         try:
             compiler_type = getattr(self.compiler, "compiler_type", "")
             if "msvc" in compiler_type:
@@ -61,6 +67,12 @@ class OptionalBuildExt(build_ext):
 
     @staticmethod
     def _warn(exc: BaseException) -> None:
+        """Print a non-fatal build warning.
+
+        Args:
+            exc (BaseException): 导致原生扩展构建失败的异常。English: exception from the optional build.
+        """
+
         print(
             "warning: optional segpull C++ extension was not built "
             f"({type(exc).__name__}: {exc}).",

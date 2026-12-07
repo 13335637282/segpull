@@ -57,23 +57,47 @@ class PluginRegistry:
     errors: list[str] = field(default_factory=list)
 
     def register_strategy(self, name: str, func: Strategy) -> None:
-        """Register a reassignment strategy."""
+        """
+        Register a reassignment strategy.
+
+        Args:
+            name (str): 名称。English: name.
+            func (Strategy): 可调用的策略或调度器。English: callable strategy or scheduler.
+        """
         if not callable(func):
             raise TypeError("strategy must be callable")
         self.strategies[str(name)] = func
 
     def register_scheduler(self, name: str, func: Scheduler) -> None:
-        """Register a segment scheduler."""
+        """
+        Register a segment scheduler.
+
+        Args:
+            name (str): 名称。English: name.
+            func (Scheduler): 可调用的策略或调度器。English: callable strategy or scheduler.
+        """
         if not callable(func):
             raise TypeError("scheduler must be callable")
         self.schedulers[str(name)] = func
 
     def register_panel(self, panel: Panel) -> None:
-        """Register a UI panel descriptor."""
+        """
+        Register a UI panel descriptor.
+
+        Args:
+            panel (Panel): UI 面板描述对象。English: UI panel descriptor.
+        """
         self.panels.append(panel)
 
     def apply_to(self, config: DownloadConfig, *, strategy: str = "", scheduler: str = "") -> DownloadConfig:
-        """Return a copy of ``config`` with a named strategy/scheduler attached."""
+        """
+        Return a copy of ``config`` with a named strategy/scheduler attached.
+
+        Args:
+            config (DownloadConfig): 下载配置对象。English: download configuration object.
+            strategy (str, optional): 策略名称；为空表示不启用。English: strategy name; empty disables it. 默认：``''``；default: ``''``.
+            scheduler (str, optional): 分片调度器名称；为空表示不启用。English: segment scheduler name; empty disables it. 默认：``''``；default: ``''``.
+        """
         changes: dict[str, Any] = {}
         if strategy:
             if strategy not in self.strategies:
@@ -116,6 +140,13 @@ def default_plugin_dirs() -> list[Path]:
 
 
 def _module_from_file(path: Path) -> ModuleType:
+    """
+    Load a plugin module from one source file.
+
+    Args:
+        path (Path): 插件源文件路径。English: plugin source path.
+    """
+
     name = f"segpull_plugin_{path.stem}_{abs(hash(str(path))) & 0xFFFFFF:x}"
     spec = importlib.util.spec_from_file_location(name, path)
     if spec is None or spec.loader is None:
@@ -127,6 +158,15 @@ def _module_from_file(path: Path) -> ModuleType:
 
 
 def _register_module(registry: PluginRegistry, module: ModuleType, path: Path) -> None:
+    """
+    Register one loaded plugin module with a registry.
+
+    Args:
+        registry (PluginRegistry): 插件注册表。English: plugin registry.
+        module (ModuleType): 已加载的插件模块。English: loaded plugin module.
+        path (Path): 插件源文件路径。English: plugin source path.
+    """
+
     if hasattr(module, "register"):
         module.register(registry)
     plugin = getattr(module, "PLUGIN", None)
@@ -157,7 +197,12 @@ def _register_module(registry: PluginRegistry, module: ModuleType, path: Path) -
 
 
 def load_plugins(paths: Iterable[str | Path] | None = None) -> PluginRegistry:
-    """Load every ``*.py`` file from the given files/directories."""
+    """
+    Load every ``*.py`` file from the given files/directories.
+
+    Args:
+        paths (Iterable[str | Path] | None, optional): 额外插件文件或目录列表。English: extra plugin files or directories. 默认：``None``；default: ``None``.
+    """
     registry = PluginRegistry()
     roots = [Path(item) for item in paths] if paths is not None else default_plugin_dirs()
     for root in roots:

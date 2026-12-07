@@ -15,7 +15,13 @@ class RateLimiter:
     """
 
     def __init__(self, rate: int, *, burst: int | None = None) -> None:
-        """Initialise the token bucket with a rate and burst capacity."""
+        """
+        Initialise the token bucket with a rate and burst capacity.
+
+        Args:
+            rate (int): 限速速率（字节/秒）。English: rate limit in bytes per second.
+            burst (int | None, optional): 令牌桶突发容量（字节）。English: token-bucket burst capacity in bytes. 默认：``None``；default: ``None``.
+        """
         if rate <= 0:
             raise ValueError("rate must be > 0")
         self.rate = int(rate)
@@ -25,7 +31,12 @@ class RateLimiter:
         self._lock = threading.Lock()
 
     def wait(self, amount: int) -> None:
-        """Block until ``amount`` bytes may be transferred."""
+        """
+        Block until ``amount`` bytes may be transferred.
+
+        Args:
+            amount (int): 本次消费的令牌数（字节）。English: number of tokens to consume in bytes.
+        """
 
         if amount <= 0:
             return

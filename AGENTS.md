@@ -133,11 +133,12 @@ Linux/macOS 上对应地把 `segpull/_native*.so` 移出后再测试。
 - 压力测试要避免依赖固定耗时阈值；用事件、计数和宽松上限。
 - 原生专属测试用 `@unittest.skipUnless(HAS_NATIVE, ...)`，保证回退环境也能跑。
 - 新增 CLI 参数时同时覆盖：单文件、批量、`--json`、失败退出码。
-- 当前基线：原生 61 个测试通过；回退环境 59 个通过、2 个原生压力测试跳过。
+- 当前基线：原生 66 个测试通过；回退环境 64 个通过、2 个原生压力测试跳过。
 
 ## 代码风格
 
 - 所有函数参数、返回值和模块级变量都要类型注解；公开 API 必须有 docstring。
+- 所有带参数的函数必须写 `Args:`，逐个参数标注类型、默认值和作用，并用中英双语说明（`中文。English: ...`）。
 - 使用 `from __future__ import annotations`。
 - 异常继承 `SegpullError`，可重试错误要明确标记。
 - 日志使用 `segpull.logging_utils.get_logger(__name__)`，不要 `print` 调试输出。
