@@ -1,4 +1,4 @@
-"""Command line interface for fastdownloader."""
+"""Command line interface for segpull."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from . import __version__
 from ._backend import Thread as WorkerThread
 from .config import DownloadConfig
 from .downloader import Downloader
-from .errors import FastDownloaderError
+from .errors import SegpullError
 from .manager import DownloadManager
 from .progress import ConsoleProgress, ProgressInfo, format_bytes, format_eta
 from .result import DownloadResult
@@ -111,9 +111,9 @@ class _ThreadProgressMonitor:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """Build the argparse parser for the ``fastdownloader`` command."""
+    """Build the argparse parser for the ``segpull`` command."""
     parser = argparse.ArgumentParser(
-        prog="fastdownloader",
+        prog="segpull",
         description="Multi-threaded HTTP downloads with resume, checksums and rate limiting.",
     )
     parser.add_argument("urls", nargs="+", help="one or more URLs")
@@ -147,7 +147,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--log-level", help="DEBUG, INFO, WARNING, ERROR (default INFO)")
     parser.add_argument("--json", action="store_true", help="print machine-readable results")
     parser.add_argument("-q", "--quiet", action="store_true", help="disable progress output")
-    parser.add_argument("--version", action="version", version=f"fastdownloader {__version__}")
+    parser.add_argument("--version", action="version", version=f"segpull {__version__}")
     return parser
 
 
@@ -205,7 +205,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.download_dir is not None and args.output is None:
             # An explicit -d must win over a persisted dest in the config file.
             config = config.copy(dest=None)
-    except FastDownloaderError as exc:
+    except SegpullError as exc:
         parser.error(str(exc))
         return 2
 
@@ -223,7 +223,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 monitor = _ThreadProgressMonitor(downloader)
                 monitor_thread = WorkerThread(
                     target=lambda: monitor.run(monitor_stop),
-                    name="fastdownloader-thread-progress",
+                    name="segpull-thread-progress",
                     daemon=True,
                 )
                 monitor_thread.start()
@@ -240,10 +240,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             results = manager.download_all(args.urls, dest=args.output, progress=progress)
     except KeyboardInterrupt:
         cancel.set()
-        print("\nfastdownloader: cancelled", file=sys.stderr)
+        print("\nsegpull: cancelled", file=sys.stderr)
         return 130
-    except FastDownloaderError as exc:
-        print(f"fastdownloader: {exc}", file=sys.stderr)
+    except SegpullError as exc:
+        print(f"segpull: {exc}", file=sys.stderr)
         return 1
 
     if args.json:

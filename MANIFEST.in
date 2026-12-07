@@ -2,7 +2,7 @@ include README.md
 include LICENSE
 include pyproject.toml
 include setup.py
-include fastdownloader.example.toml
+include segpull.example.toml
 recursive-include native *.cpp
-recursive-include fastdownloader *.pyi py.typed
+recursive-include segpull *.pyi py.typed
 recursive-include tests *.py

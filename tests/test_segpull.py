@@ -23,7 +23,7 @@ from io import StringIO
 from pathlib import Path
 from unittest import mock
 
-from fastdownloader import (
+from segpull import (
     ChecksumMismatchError,
     DownloadCancelled,
     DownloadConfig,
@@ -34,13 +34,13 @@ from fastdownloader import (
     backend_name,
     download,
 )
-from fastdownloader._backend import Thread as BackendThread
-from fastdownloader._backend import run_parallel
-from fastdownloader.cli import main as cli_main
-from fastdownloader.errors import ConfigError
-from fastdownloader.logging_utils import reset_logging
-from fastdownloader.progress import ProgressInfo
-from fastdownloader.state import load_state, part_path, state_path
+from segpull._backend import Thread as BackendThread
+from segpull._backend import run_parallel
+from segpull.cli import main as cli_main
+from segpull.errors import ConfigError
+from segpull.logging_utils import reset_logging
+from segpull.progress import ProgressInfo
+from segpull.state import load_state, part_path, state_path
 
 DATA = bytes((index * 37 + 11) % 256 for index in range(300_000))
 SLOW_DATA = bytes((index * 17 + 3) % 256 for index in range(512_000))
@@ -220,7 +220,7 @@ class ServerCase(unittest.TestCase):
     def setUp(self) -> None:
         _Handler.flaky_seen = 0
         _Handler.stall_seen = 0
-        self._tmp = tempfile.TemporaryDirectory(prefix="fastdownloader-test-")
+        self._tmp = tempfile.TemporaryDirectory(prefix="segpull-test-")
         self.tmp = Path(self._tmp.name)
 
     def tearDown(self) -> None:
@@ -245,7 +245,7 @@ class ServerCase(unittest.TestCase):
 
 class TestConfig(unittest.TestCase):
     def test_size_and_bool_parsing(self) -> None:
-        from fastdownloader import parse_size
+        from segpull import parse_size
 
         self.assertEqual(parse_size("4M"), 4 * 1024 * 1024)
         self.assertEqual(parse_size("1.5 GiB"), int(1.5 * 1024**3))
@@ -265,12 +265,12 @@ class TestConfig(unittest.TestCase):
         with mock.patch.dict(
             os.environ,
             {
-                "FASTDOWNLOADER_READ_SIZE": "32K",
-                "FASTDOWNLOADER_KEEP_PARTS_ON_ERROR": "false",
-                "FASTDOWNLOADER_OVERWRITE": "true",
-                "FASTDOWNLOADER_PROXY": "http://127.0.0.1:9",
-                "FASTDOWNLOADER_VERIFY_TLS": "false",
-                "FASTDOWNLOADER_PROGRESS_INTERVAL": "0.25",
+                "SEGPULL_READ_SIZE": "32K",
+                "SEGPULL_KEEP_PARTS_ON_ERROR": "false",
+                "SEGPULL_OVERWRITE": "true",
+                "SEGPULL_PROXY": "http://127.0.0.1:9",
+                "SEGPULL_VERIFY_TLS": "false",
+                "SEGPULL_PROGRESS_INTERVAL": "0.25",
             },
             clear=False,
         ):
@@ -284,18 +284,18 @@ class TestConfig(unittest.TestCase):
 
     def test_file_and_env_precedence(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "fastdownloader.json"
+            path = Path(tmp) / "segpull.json"
             path.write_text(
-                json.dumps({"fastdownloader": {"threads": 3, "chunk_size": "64K"}}),
+                json.dumps({"segpull": {"threads": 3, "chunk_size": "64K"}}),
                 encoding="utf-8",
             )
             loaded = DownloadConfig.load(path, env=False)
             self.assertEqual(loaded.threads, 3)
             self.assertEqual(loaded.chunk_size, 64 * 1024)
 
-            toml_path = Path(tmp) / "fastdownloader.toml"
+            toml_path = Path(tmp) / "segpull.toml"
             toml_path.write_text(
-                '[fastdownloader]\nthreads = 2\nchunk_size = "32K"\n',
+                '[segpull]\nthreads = 2\nchunk_size = "32K"\n',
                 encoding="utf-8",
             )
             toml_config = DownloadConfig.load(toml_path, env=False)
@@ -304,7 +304,7 @@ class TestConfig(unittest.TestCase):
 
             with mock.patch.dict(
                 os.environ,
-                {"FASTDOWNLOADER_THREADS": "5", "FASTDOWNLOADER_CHUNK_SIZE": "1M"},
+                {"SEGPULL_THREADS": "5", "SEGPULL_CHUNK_SIZE": "1M"},
                 clear=False,
             ):
                 loaded = DownloadConfig.load(path, env=True)
@@ -315,9 +315,9 @@ class TestConfig(unittest.TestCase):
 
     def test_explicit_none_resets_persisted_value(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "fastdownloader.toml"
+            path = Path(tmp) / "segpull.toml"
             path.write_text(
-                '[fastdownloader]\nrate_limit = "1M"\nthreads = 6\n',
+                '[segpull]\nrate_limit = "1M"\nthreads = 6\n',
                 encoding="utf-8",
             )
             loaded = DownloadConfig.load(path, env=False)
@@ -518,7 +518,7 @@ class TestDownload(ServerCase):
 
     def test_log_file(self) -> None:
         dest = self.tmp / "logged.bin"
-        log_file = self.tmp / "fastdownloader.log"
+        log_file = self.tmp / "segpull.log"
         result = download(
             f"{self.base}/data.bin",
             dest,
@@ -795,7 +795,7 @@ class TestCli(ServerCase):
         wrong = self.tmp / "wrong-dest"
         config_file = self.tmp / "cli.toml"
         config_file.write_text(
-            f"[fastdownloader]\ndest = '{wrong.as_posix()}'\n", encoding="utf-8"
+            f"[segpull]\ndest = '{wrong.as_posix()}'\n", encoding="utf-8"
         )
         buffer = StringIO()
         with redirect_stdout(buffer):

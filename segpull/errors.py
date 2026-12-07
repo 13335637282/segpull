@@ -1,21 +1,22 @@
-"""Exception hierarchy used by :mod:`fastdownloader`."""
+"""Exception hierarchy used by :mod:`segpull`."""
 
 from __future__ import annotations
 
 
-class FastDownloaderError(Exception):
-    """Base class for all fastdownloader errors."""
+class SegpullError(Exception):
+    """Base class for all segpull errors."""
 
 
-# Kept for code written against the pre-rename package name.
-FastDLError: type[FastDownloaderError] = FastDownloaderError
+# Kept for code written against the pre-rename package names.
+FastDownloaderError: type[SegpullError] = SegpullError
+FastDLError: type[SegpullError] = SegpullError
 
 
-class ConfigError(FastDownloaderError, ValueError):
+class ConfigError(SegpullError, ValueError):
     """Raised when the configuration is invalid."""
 
 
-class ProbeError(FastDownloaderError):
+class ProbeError(SegpullError):
     """Raised when the remote file cannot be inspected."""
 
     def __init__(
@@ -27,15 +28,15 @@ class ProbeError(FastDownloaderError):
         self.retryable = retryable
 
 
-class RangeNotSupported(FastDownloaderError):
+class RangeNotSupported(SegpullError):
     """Raised internally when a server ignores a Range request."""
 
 
-class SourceChangedError(FastDownloaderError):
+class SourceChangedError(SegpullError):
     """The remote file changed (size / ETag) while it was being downloaded."""
 
 
-class RetryLimitExceeded(FastDownloaderError):
+class RetryLimitExceeded(SegpullError):
     """All retry attempts for a request failed."""
 
     def __init__(
@@ -53,7 +54,7 @@ class RetryLimitExceeded(FastDownloaderError):
         self.cause = cause
 
 
-class ChecksumMismatchError(FastDownloaderError):
+class ChecksumMismatchError(SegpullError):
     """The downloaded file does not match the expected checksum."""
 
     def __init__(self, expected: str, actual: str, *, algorithm: str = "sha256") -> None:
@@ -66,15 +67,15 @@ class ChecksumMismatchError(FastDownloaderError):
         self.algorithm = algorithm
 
 
-class IncompleteDownloadError(FastDownloaderError):
+class IncompleteDownloadError(SegpullError):
     """A part file or the merged file has an unexpected size."""
 
 
-class DownloadCancelled(FastDownloaderError):
+class DownloadCancelled(SegpullError):
     """The download was cancelled by the caller."""
 
 
-class DownloadFailedError(FastDownloaderError):
+class DownloadFailedError(SegpullError):
     """Wraps a lower-level failure with the URL and destination context."""
 
     def __init__(self, message: str, *, url: str, cause: BaseException | None = None) -> None:

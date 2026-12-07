@@ -1,4 +1,4 @@
-# fastdownloader
+# segpull
 
 一个**零运行时依赖**（仅标准库）、面向大文件的多线程 HTTP 下载库。
 
@@ -19,11 +19,11 @@ pip install -e .[dev]
 
 安装时会**尝试**编译可选的 C++ 扩展。没有 C++ 编译器、编译失败或平台不支持时，安装不会失败，运行时会自动使用纯 Python 线程后端。
 
-安装后提供 `fastdownloader` 命令行。
+安装后提供 `segpull` 命令行。
 
 ## C++ 后端与纯 Python 回退
 
-多线程的“线程创建 + worker 调度”位于 `native/fastdownloader_native.cpp`，通过 CPython C API 暴露 `Thread` 和 `run_parallel`。Python 侧保留了完全等价的回退实现：
+多线程的“线程创建 + worker 调度”位于 `native/segpull_native.cpp`，通过 CPython C API 暴露 `Thread` 和 `run_parallel`。Python 侧保留了完全等价的回退实现：
 
 | 层 | 原生可用 | 原生不可用 |
 | --- | --- | --- |
@@ -31,14 +31,14 @@ pip install -e .[dev]
 | 批量任务 | C++ `run_parallel` 原生池 | `ThreadPoolExecutor.map` |
 | 下载/续传/校验/合并 | Python | Python（完全一致） |
 
-`fastdownloader/_native.pyi`、`fastdownloader/_backend.pyi` 为原生接口和选择层提供类型注解。构建失败不会影响 `pip install`：`setup.py` 的 `OptionalBuildExt` 会捕获编译/链接错误并打印警告；导入阶段任何加载失败也会回退。
+`segpull/_native.pyi`、`segpull/_backend.pyi` 为原生接口和选择层提供类型注解。构建失败不会影响 `pip install`：`setup.py` 的 `OptionalBuildExt` 会捕获编译/链接错误并打印警告；导入阶段任何加载失败也会回退。
 
 ```python
-import fastdownloader
+import segpull
 
-print(fastdownloader.backend_name)      # "cpp" 或 "python"
-print(fastdownloader.HAS_NATIVE)        # True/False
-print(fastdownloader.backend_info())    # {"backend": ..., "native": ..., "error": ...}
+print(segpull.backend_name)      # "cpp" 或 "python"
+print(segpull.HAS_NATIVE)        # True/False
+print(segpull.backend_info())    # {"backend": ..., "native": ..., "error": ...}
 ```
 
 Linux/macOS 可用系统编译器；Windows 下如果存在 MinGW `g++` 会自动使用 `mingw32`，否则尝试默认 MSVC。强制使用纯 Python 后端只需不构建扩展（例如从源码目录直接运行且不存在 `.pyd`）。
@@ -50,7 +50,7 @@ Linux/macOS 可用系统编译器；Windows 下如果存在 MinGW `g++` 会自�
 python setup.py build_ext --inplace --force
 
 # 查看当前后端及加载失败原因
-python -c "import fastdownloader; print(fastdownloader.backend_name, fastdownloader.HAS_NATIVE); print(fastdownloader.backend_info())"
+python -c "import segpull; print(segpull.backend_name, segpull.HAS_NATIVE); print(segpull.backend_info())"
 ```
 
 Windows 下若同时安装了 MSVC 和 MinGW，`OptionalBuildExt` 会优先选择可用的 MSVC；没有 `cl.exe` 时自动切到 `g++`（`mingw32`）。构建失败只会打印警告，`pip install .` 仍然成功。若原生扩展存在但加载失败，`backend_info()["error"]` 会保留原因，运行时会使用回退后端。
@@ -58,8 +58,8 @@ Windows 下若同时安装了 MSVC 和 MinGW，`OptionalBuildExt` 会优先选�
 ## 项目结构
 
 ```text
-fastdownloader/                  Python 包（下载、配置、状态、进度、CLI、后端选择）
-native/fastdownloader_native.cpp 可选 C++17 线程内核
+segpull/                  Python 包（下载、配置、状态、进度、CLI、后端选择）
+native/segpull_native.cpp 可选 C++17 线程内核
 tests/                  本地 HTTP 端到端测试 + 纯单元测试
 examples/               单文件与批量示例
 ```
@@ -69,7 +69,7 @@ examples/               单文件与批量示例
 ## 快速开始
 
 ```python
-from fastdownloader import download
+from segpull import download
 
 result = download(
     "https://example.com/big.iso",
@@ -94,12 +94,12 @@ print(result.path, result.size, result.elapsed, result.checksum)
 | `threads` | 实际使用的线程数 |
 | `success` / `error` | 是否成功 / 失败原因 |
 
-失败时默认抛出 `FastDownloaderError` 子类；批量模式默认把失败保存在结果里。旧名 `FastDLError` 仍作为同一基类的兼容别名导出。
+失败时默认抛出 `SegpullError` 子类；批量模式默认把失败保存在结果里。旧名 `FastDLError` 仍作为同一基类的兼容别名导出。
 
 ## 批量并发下载
 
 ```python
-from fastdownloader import DownloadManager, ConsoleProgress
+from segpull import DownloadManager, ConsoleProgress
 
 urls = [
     "https://example.com/a.bin",
@@ -132,11 +132,11 @@ downloads/
     ├── big.iso.part-1
     ├── big.iso.part-2
     ├── big.iso.part-3
-    └── big.iso.fastdownloader-state.json
+    └── big.iso.segpull-state.json
 ```
 
 - 分片编号从 **1** 开始：`{Filename}.part-1`、`{Filename}.part-2`……
-- 断点信息（URL、ETag、Last-Modified、文件大小、分片布局、各分片进度）持久化到 `{Filename}.fastdownloader-state.json`。
+- 断点信息（URL、ETag、Last-Modified、文件大小、分片布局、各分片进度）持久化到 `{Filename}.segpull-state.json`。
 - 再次下载同一目标时自动读取状态，只补缺失字节。
 - 全部完成后合并为完整文件，边合并边计算哈希，校验通过后原子替换目标文件。
 - 默认成功后删除 part 文件和状态文件；`delete_parts=False` 可保留。
@@ -208,7 +208,7 @@ download(
 ## 进度回调
 
 ```python
-from fastdownloader import download, format_bytes, format_speed
+from segpull import download, format_bytes, format_speed
 
 def on_progress(info):
     print(
@@ -233,7 +233,7 @@ download(url, "downloads/", progress=on_progress)
 import threading
 import time
 
-from fastdownloader import Downloader
+from segpull import Downloader
 
 downloader = Downloader()
 worker = threading.Thread(
@@ -279,7 +279,7 @@ worker.join()
 
 ```python
 import threading
-from fastdownloader import DownloadConfig, Downloader
+from segpull import DownloadConfig, Downloader
 
 cancel = threading.Event()
 downloader = Downloader(DownloadConfig(cancel_event=cancel))
@@ -295,16 +295,16 @@ downloader.download(url, "downloads/big.bin")
 
 默认会依次查找：
 
-1. `FASTDOWNLOADER_CONFIG` 指定的文件
-2. `./fastdownloader.toml`
-3. `./fastdownloader.json`
-4. `~/.config/fastdownloader/config.toml`
-5. `%APPDATA%/fastdownloader/config.toml`
+1. `SEGPULL_CONFIG` 指定的文件
+2. `./segpull.toml`
+3. `./segpull.json`
+4. `~/.config/segpull/config.toml`
+5. `%APPDATA%/segpull/config.toml`
 
-TOML 可写根级字段，也可放在 `[fastdownloader]` 或 `[tool.fastdownloader]` 下：
+TOML 可写根级字段，也可放在 `[segpull]` 或 `[tool.segpull]` 下：
 
 ```toml
-[fastdownloader]
+[segpull]
 download_dir = "downloads"
 part_dir = "cache/parts"
 threads = 8
@@ -323,15 +323,15 @@ hash_type = "sha256"
 verify = true
 resume = true
 delete_parts = true
-log_file = "logs/fastdownloader.log"
+log_file = "logs/segpull.log"
 log_level = "INFO"
 log_console = true
 ```
 
 ```python
-from fastdownloader import DownloadConfig
+from segpull import DownloadConfig
 
-cfg = DownloadConfig.load("my-fastdownloader.toml")        # 读文件 + 环境变量
+cfg = DownloadConfig.load("my-segpull.toml")        # 读文件 + 环境变量
 cfg = DownloadConfig.load(threads=16, rate_limit=None)  # 再覆盖
 ```
 
@@ -339,26 +339,26 @@ cfg = DownloadConfig.load(threads=16, rate_limit=None)  # 再覆盖
 
 | 变量 | 对应字段 |
 | --- | --- |
-| `FASTDOWNLOADER_DOWNLOAD_DIR` | 保存目录 |
-| `FASTDOWNLOADER_PART_DIR` | 分片目录 |
-| `FASTDOWNLOADER_THREADS` | 分片线程数 |
-| `FASTDOWNLOADER_THREAD_MODE` | `fixed` / `dynamic` / `custom` |
-| `FASTDOWNLOADER_MIN_THREADS` / `FASTDOWNLOADER_MAX_THREADS` | 动态线程边界 |
-| `FASTDOWNLOADER_CHUNK_SIZE` | 分片大小 |
-| `FASTDOWNLOADER_READ_SIZE` | 单次读取大小 |
-| `FASTDOWNLOADER_MAX_SEGMENTS` | 分片数上限 |
-| `FASTDOWNLOADER_TIMEOUT_MS` | 超时毫秒 |
-| `FASTDOWNLOADER_MAX_RETRIES` | 重试次数 |
-| `FASTDOWNLOADER_RETRY_BACKOFF` / `FASTDOWNLOADER_RETRY_BACKOFF_MAX` / `FASTDOWNLOADER_RETRY_JITTER` | 退避 |
-| `FASTDOWNLOADER_RATE_LIMIT` | 限速（字节/秒） |
-| `FASTDOWNLOADER_HASH_TYPE` / `FASTDOWNLOADER_EXPECTED_HASH` | 校验 |
-| `FASTDOWNLOADER_VERIFY` / `FASTDOWNLOADER_RESUME` / `FASTDOWNLOADER_DELETE_PARTS` | 开关 |
-| `FASTDOWNLOADER_OVERWRITE` / `FASTDOWNLOADER_SKIP_EXISTING` / `FASTDOWNLOADER_KEEP_PARTS_ON_ERROR` | 文件生命周期 |
-| `FASTDOWNLOADER_STATE_FLUSH_INTERVAL` / `FASTDOWNLOADER_REFRESH_INTERVAL` | 状态与链接刷新 |
-| `FASTDOWNLOADER_PROGRESS_INTERVAL` / `FASTDOWNLOADER_SCALE_INTERVAL` | 进度与动态线程 |
-| `FASTDOWNLOADER_LOG_FILE` / `FASTDOWNLOADER_LOG_LEVEL` / `FASTDOWNLOADER_LOG_CONSOLE` | 日志 |
-| `FASTDOWNLOADER_USER_AGENT` / `FASTDOWNLOADER_PROXY` / `FASTDOWNLOADER_VERIFY_TLS` | 网络 |
-| `FASTDOWNLOADER_CONFIG` | 指定配置文件 |
+| `SEGPULL_DOWNLOAD_DIR` | 保存目录 |
+| `SEGPULL_PART_DIR` | 分片目录 |
+| `SEGPULL_THREADS` | 分片线程数 |
+| `SEGPULL_THREAD_MODE` | `fixed` / `dynamic` / `custom` |
+| `SEGPULL_MIN_THREADS` / `SEGPULL_MAX_THREADS` | 动态线程边界 |
+| `SEGPULL_CHUNK_SIZE` | 分片大小 |
+| `SEGPULL_READ_SIZE` | 单次读取大小 |
+| `SEGPULL_MAX_SEGMENTS` | 分片数上限 |
+| `SEGPULL_TIMEOUT_MS` | 超时毫秒 |
+| `SEGPULL_MAX_RETRIES` | 重试次数 |
+| `SEGPULL_RETRY_BACKOFF` / `SEGPULL_RETRY_BACKOFF_MAX` / `SEGPULL_RETRY_JITTER` | 退避 |
+| `SEGPULL_RATE_LIMIT` | 限速（字节/秒） |
+| `SEGPULL_HASH_TYPE` / `SEGPULL_EXPECTED_HASH` | 校验 |
+| `SEGPULL_VERIFY` / `SEGPULL_RESUME` / `SEGPULL_DELETE_PARTS` | 开关 |
+| `SEGPULL_OVERWRITE` / `SEGPULL_SKIP_EXISTING` / `SEGPULL_KEEP_PARTS_ON_ERROR` | 文件生命周期 |
+| `SEGPULL_STATE_FLUSH_INTERVAL` / `SEGPULL_REFRESH_INTERVAL` | 状态与链接刷新 |
+| `SEGPULL_PROGRESS_INTERVAL` / `SEGPULL_SCALE_INTERVAL` | 进度与动态线程 |
+| `SEGPULL_LOG_FILE` / `SEGPULL_LOG_LEVEL` / `SEGPULL_LOG_CONSOLE` | 日志 |
+| `SEGPULL_USER_AGENT` / `SEGPULL_PROXY` / `SEGPULL_VERIFY_TLS` | 网络 |
+| `SEGPULL_CONFIG` | 指定配置文件 |
 
 布尔值接受 `1/0`、`true/false`、`yes/no`、`on/off`。
 
@@ -379,12 +379,12 @@ download(
 ## 命令行
 
 ```bash
-fastdownloader URL -o downloads/ -t 8 --chunk-size 8M
-fastdownloader URL1 URL2 URL3 -d downloads/ --concurrency 3 --rate-limit 2M
-fastdownloader URL --mode dynamic --min-threads 2 --max-threads 16
-fastdownloader URL --expected-hash <sha256> --json
-fastdownloader URL -t 4 --thread-progress
-fastdownloader --help
+segpull URL -o downloads/ -t 8 --chunk-size 8M
+segpull URL1 URL2 URL3 -d downloads/ --concurrency 3 --rate-limit 2M
+segpull URL --mode dynamic --min-threads 2 --max-threads 16
+segpull URL --expected-hash <sha256> --json
+segpull URL -t 4 --thread-progress
+segpull --help
 ```
 
 常用参数：`-o/--output`、`-d/--dir`、`-t/--threads`、`--thread-progress`、`--mode`、`--min-threads`、`--max-threads`、`--chunk-size`、`--max-segments`、`--timeout-ms`、`--retries`、`--rate-limit`、`--hash`、`--expected-hash`、`--part-dir`、`--config`、`--concurrency`、`--overwrite`、`--no-verify`、`--no-resume`、`--keep-parts`、`--log-file`、`--log-level`、`--json`、`-q/--quiet`。
@@ -395,8 +395,8 @@ fastdownloader --help
 
 - 完成文件：`dest`（默认 `download_dir/<服务器文件名>`）。
 - 分片：`part_dir/<filename>.part-N`，默认 `dest.parent/.<filename>.parts/`。
-- 状态：`part_dir/<filename>.fastdownloader-state.json`，原子写入（临时文件 + `fsync` + `os.replace`）。
-- 合并临时文件：`dest.parent/.<filename>.fastdownloader.tmp`。
+- 状态：`part_dir/<filename>.segpull-state.json`，原子写入（临时文件 + `fsync` + `os.replace`）。
+- 合并临时文件：`dest.parent/.<filename>.segpull.tmp`。
 - 不要把同一个目标文件同时交给两个进程下载；单进程内请勿对同一目标并发调用。
 - 断点信息与服务器文件大小/ETag/Last-Modified 绑定；源文件变化时会放弃旧分片并重新下载。
 
@@ -418,7 +418,7 @@ python -m unittest discover -s tests -v
 
 当前共 **61 个测试**：
 
-- `tests/test_fastdownloader.py`：端到端下载、批量并发、CLI 和原生后端测试。
+- `tests/test_segpull.py`：端到端下载、批量并发、CLI 和原生后端测试。
 - `tests/test_units.py`：文件名/头解析、配置校验、状态读写、进度格式化和后端边界测试。
 
 并发压力覆盖：

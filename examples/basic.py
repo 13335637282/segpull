@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastdownloader import ConsoleProgress, download
+from segpull import ConsoleProgress, download
 
 URL = "https://example.com/big.iso"
 
@@ -14,7 +14,7 @@ result = download(
     timeout_ms=3000,
     max_retries=5,
     progress=ConsoleProgress(),
-    log_file="logs/fastdownloader.log",
+    log_file="logs/segpull.log",
     log_level="INFO",
 )
 

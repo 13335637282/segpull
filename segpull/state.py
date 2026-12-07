@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Final
 
 STATE_VERSION: int = 1
-STATE_SUFFIX: str = ".fastdownloader-state.json"
+STATE_SUFFIX: str = ".segpull-state.json"
 _lock: Final = threading.Lock()
 
 

@@ -1,7 +1,7 @@
-"""Optional build of the fastdownloader C++ worker kernel.
+"""Optional build of the segpull C++ worker kernel.
 
 The extension is *optional*: this command deliberately turns compiler and
-linker failures into warnings so ``pip install fastdownloader`` still
+linker failures into warnings so ``pip install segpull`` still
 installs the pure-Python fallback on machines without a C++ toolchain.
 """
 
@@ -62,12 +62,12 @@ class OptionalBuildExt(build_ext):
     @staticmethod
     def _warn(exc: BaseException) -> None:
         print(
-            "warning: optional fastdownloader C++ extension was not built "
+            "warning: optional segpull C++ extension was not built "
             f"({type(exc).__name__}: {exc}).",
             file=sys.stderr,
         )
         print(
-            "warning: fastdownloader will use the pure-Python thread backend instead.",
+            "warning: segpull will use the pure-Python thread backend instead.",
             file=sys.stderr,
         )
 
@@ -75,8 +75,8 @@ class OptionalBuildExt(build_ext):
 setup(
     ext_modules=[
         Extension(
-            "fastdownloader._native",
-            sources=["native/fastdownloader_native.cpp"],
+            "segpull._native",
+            sources=["native/segpull_native.cpp"],
             language="c++",
             extra_compile_args=["-std=c++17", "-O2"],
         )

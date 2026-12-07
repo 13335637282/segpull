@@ -1,4 +1,4 @@
-/* fastdownloader native worker kernel.
+/* segpull native worker kernel.
  *
  * The extension is deliberately small: it owns thread creation and worker
  * scheduling, while every Python callback still runs through the CPython
@@ -99,7 +99,7 @@ int thread_init(ThreadObject *self, PyObject *args, PyObject *kwargs) {
     }
 
     auto state = std::make_shared<ThreadState>();
-    state->name = name != nullptr ? name : "fastdownloader-native";
+    state->name = name != nullptr ? name : "segpull-native";
     state->ident = 0;
     Py_INCREF(target);
     state->target = target;
@@ -265,7 +265,7 @@ PyMethodDef thread_methods[] = {
 };
 
 PyTypeObject ThreadType = {
-    PyVarObject_HEAD_INIT(nullptr, 0) "fastdownloader._native.Thread", /* tp_name */
+    PyVarObject_HEAD_INIT(nullptr, 0) "segpull._native.Thread", /* tp_name */
     sizeof(ThreadObject),                                       /* tp_basicsize */
     0,                                                          /* tp_itemsize */
     reinterpret_cast<destructor>(thread_dealloc),               /* tp_dealloc */
@@ -451,7 +451,7 @@ PyMethodDef module_methods[] = {
 PyModuleDef module_def = {
     PyModuleDef_HEAD_INIT,
     "_native",
-    "C++ worker kernel for fastdownloader (optional acceleration backend).",
+    "C++ worker kernel for segpull (optional acceleration backend).",
     -1,
     module_methods,
     nullptr,
@@ -477,7 +477,7 @@ PyMODINIT_FUNC PyInit__native(void) {
         return nullptr;
     }
     if (PyModule_AddStringConstant(module, "backend", "cpp") < 0 ||
-        PyModule_AddStringConstant(module, "__version__", "0.1.0") < 0) {
+        PyModule_AddStringConstant(module, "__version__", "0.2.0") < 0) {
         Py_DECREF(module);
         return nullptr;
     }

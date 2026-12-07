@@ -1,8 +1,8 @@
-"""fastdownloader: a dependency-free, multi-threaded HTTP downloader.
+"""segpull: a dependency-free, multi-threaded HTTP downloader.
 
 Quick start::
 
-    from fastdownloader import download
+    from segpull import download
 
     result = download("https://example.com/big.iso", dest="downloads/", threads=8)
     print(result.path, result.size, result.checksum)
@@ -23,6 +23,7 @@ from .errors import (
     DownloadFailedError,
     FastDLError,
     FastDownloaderError,
+    SegpullError,
     IncompleteDownloadError,
     ProbeError,
     RangeNotSupported,
@@ -42,7 +43,7 @@ from .progress import (
 )
 from .result import DownloadResult
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 
 def download(
@@ -99,6 +100,7 @@ __all__ = [
     "format_bytes",
     "format_speed",
     "format_eta",
+    "SegpullError",
     "FastDownloaderError",
     "FastDLError",
     "ConfigError",

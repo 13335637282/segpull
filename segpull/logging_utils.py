@@ -1,4 +1,4 @@
-"""Logging setup for fastdownloader.
+"""Logging setup for segpull.
 
 The library never configures logging at import time. :func:`configure_logging`
 is called by each download task with the task's configuration and is a no-op if
@@ -14,8 +14,8 @@ import threading
 from pathlib import Path
 from typing import Final, Optional
 
-_LOGGER_NAME: str = "fastdownloader"
-_HANDLER_MARK: str = "_fastdownloader_handler"
+_LOGGER_NAME: str = "segpull"
+_HANDLER_MARK: str = "_segpull_handler"
 _lock: Final = threading.RLock()
 _current: tuple[str, str, bool] | None = None
 _configured_logger: logging.Logger = logging.getLogger(_LOGGER_NAME)
@@ -27,7 +27,7 @@ DATE_FORMAT: str = "%Y-%m-%d %H:%M:%S"
 
 
 def get_logger(name: str | None = None) -> logging.Logger:
-    """Return the ``fastdownloader`` logger (or a child logger)."""
+    """Return the ``segpull`` logger (or a child logger)."""
 
     if not name or name == _LOGGER_NAME:
         return _configured_logger
@@ -44,7 +44,7 @@ def configure_logging(
     max_bytes: int = 5 * 1024 * 1024,
     backup_count: int = 3,
 ) -> logging.Logger:
-    """Configure the ``fastdownloader`` logger.
+    """Configure the ``segpull`` logger.
 
     Parameters
     ----------
@@ -126,7 +126,7 @@ def reset_logging() -> None:
 
 
 def quiet_logging() -> None:
-    """Disable fastdownloader output while keeping propagation off."""
+    """Disable segpull output while keeping propagation off."""
 
     global _current
     with _lock:

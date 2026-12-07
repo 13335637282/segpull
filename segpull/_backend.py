@@ -1,6 +1,6 @@
 """Thread backend selection: native C++ kernel when available, Python otherwise.
 
-The native extension is optional.  ``pip install fastdownloader`` still succeeds
+The native extension is optional.  ``pip install segpull`` still succeeds
 when a C++ compiler is missing; in that case :data:`HAS_NATIVE` is ``False`` and
 the pure-Python ``threading``/``ThreadPoolExecutor`` implementation is used.
 """
