@@ -57,7 +57,7 @@
 - PyPI 项目：<https://pypi.org/project/segpull/>
 - 安装/升级：`pip install segpull`、`pip install --upgrade segpull`
 - 发布方式：GitHub Actions **Trusted Publishing（OIDC）**，不需要长期 API token。
-- PyPI 发布者配置：仓库 `13335637282/fastdownloader`，工作流 `release.yml`，environment 为“任意”（不要求环境名）。
+- PyPI 发布者配置：仓库 `13335637282/segpull`，工作流 `release.yml`，environment 为“任意”（不要求环境名）。仓库从 `fastdownloader` 更名后，需要同步更新 PyPI 的 Trusted Publisher 配置，否则下次 tag 发布会因 OIDC 发布者不匹配失败。
 - 发布记录：
 
 | 版本 | 渠道 | 说明 |
